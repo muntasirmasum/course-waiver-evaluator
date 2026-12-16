@@ -1,0 +1,210 @@
+import { describe, expect, it } from "vitest";
+import { DEFAULT_EPI501_COURSE } from "../data/defaultCourses";
+import {
+  compareSyllabiLocal,
+  extractStudentMetadata,
+  findEvidenceSnippets,
+  jaroWinklerDistance,
+  parseSyllabusToReference,
+  scoreToRecommendation,
+  stemWord,
+} from "./nlpEngine";
+import {
+  buildDecisionEmailDraft,
+  generateStandaloneReportHtml,
+} from "./reportGenerator";
+import { DEFAULT_SETTINGS } from "./storage";
+
+describe("nlpEngine core utilities", () => {
+  it("computes Jaro-Winkler distance accurately", () => {
+    expect(jaroWinklerDistance("epidemiology", "epidemiology")).toBe(0);
+    expect(jaroWinklerDistance("confounding", "confounders")).toBeLessThan(0.12);
+    expect(jaroWinklerDistance("cohort", "xylophone")).toBeGreaterThan(0.3);
+    expect(jaroWinklerDistance("cohort", "jazz")).toBe(1);
+  });
+
+  it("stems academic inflections consistently", () => {
+    expect(stemWord("studies")).toBe("studi");
+    expect(stemWord("confounding")).toBe("confound");
+    expect(stemWord("epidemiologic")).toBe("epidemiolog");
+  });
+
+  it("maps scores to Approve / Needs Review / Deny based on threshold", () => {
+    expect(scoreToRecommendation(80, 75)).toBe("Approve");
+    expect(scoreToRecommendation(75, 75)).toBe("Approve");
+    expect(scoreToRecommendation(65, 75)).toBe("Needs Review");
+    expect(scoreToRecommendation(59, 75)).toBe("Deny");
+  });
+});
+
+describe("compareSyllabiLocal (Structured Reference Course)", () => {
+  it("recommends Approve for a strong matching epidemiology syllabus", () => {
+    const strongSyllabus = `
+      PH 500: Introduction to Epidemiology (3 credits)
+      Textbook: Gordis Epidemiology, 6th ed.
+      Course Objectives:
+      - Explain the definition and objectives of epidemiology and its history (John Snow, cholera, public health surveillance).
+      - Describe public health problems by magnitude, person, time, and place (epidemic curve, outbreak, descriptive epidemiology).
+      - Explain the importance of epidemiology for scientific, ethical, economic, and political health issues.
+      - Apply basic epidemiologic terminology and calculate measures of disease frequency: incidence rate, cumulative incidence, prevalence proportion, person-time, mortality rate, direct and indirect standardization.
+      - Calculate and interpret measures of comparison and excess risk: relative risk, risk ratio, odds ratio, rate ratio, attributable risk, risk difference, population attributable risk, number needed to treat.
+      - Compare study designs: cross-sectional survey, ecologic study, ecological fallacy, randomized controlled trial (RCT), blinding, randomization, prospective and retrospective cohort studies, loss to follow-up, case-control studies, matching.
+      - Identify sources of bias: selection bias, information bias, recall bias, differential and nondifferential misclassification, healthy worker effect, internal and external validity.
+      - Discuss confounding, stratification, Mantel-Haenszel adjustment, DAGs, directed acyclic graphs, and effect measure modification / interaction / subgroup analysis.
+      - Evaluate random error, precision, confidence intervals, p-value, statistical power, sample size, hypothesis testing, null hypothesis, chi-square, t-test.
+      - Assess causation using Bradford Hill criteria, temporal relationship, dose-response, biological plausibility, causal pie.
+      - Evaluate public health screening programs: sensitivity, specificity, positive predictive value (PPV), negative predictive value (NPV), ROC curve, lead time bias, overdiagnosis.
+      - Draw appropriate inferences from epidemiologic data and communicate findings to lay and professional audiences.
+    `;
+
+    const res = compareSyllabiLocal(strongSyllabus, DEFAULT_EPI501_COURSE, 75);
+    expect(res.overallScore).toBeGreaterThanOrEqual(75);
+    expect(res.recommendation).toBe("Approve");
+    expect(res.gaps.length).toBe(0);
+    expect(res.strengths.length).toBeGreaterThanOrEqual(12);
+  });
+
+  it("recommends Deny for an unrelated syllabus", () => {
+    const unrelatedSyllabus = `
+      ART 105: Introduction to Renaissance Painting
+      Course Overview: Explores oil painting techniques in 15th century Florence and Venice.
+      Weekly Schedule:
+      Week 1: Perspective geometry and tempera pigments
+      Week 2: Botticelli and Florentine patrons
+      Week 3: Leonardo da Vinci sfumato brushwork
+      Week 4: Michelangelo and the Sistine Chapel frescoes
+      Week 5: Venetian colorism, Titian, and canvas preparation
+      Assessment: Studio critiques (50%), Museum essay (50%).
+    `;
+
+    const res = compareSyllabiLocal(unrelatedSyllabus, DEFAULT_EPI501_COURSE, 75);
+    expect(res.overallScore).toBeLessThan(30);
+    expect(res.recommendation).toBe("Deny");
+    expect(res.gaps.length).toBeGreaterThan(10);
+  });
+});
+
+describe("parseSyllabusToReference & ad-hoc two-syllabus comparison", () => {
+  const refSyllabus = `
+    CS 310: Data Structures and Algorithms (3 credits)
+    Required Textbook: Cormen et al., Introduction to Algorithms, 4th ed.
+
+    Learning Objectives:
+    1. Analyze time and space complexity using asymptotic Big-O notation.
+    2. Implement linked lists, stacks, queues, hash tables, and balanced binary search trees.
+    3. Design graph algorithms including breadth-first search, depth-first search, and Dijkstra shortest path.
+    4. Apply dynamic programming and greedy algorithms to optimization problems.
+
+    Weekly Schedule:
+    Week 1: Asymptotic Analysis, Big-O Notation, Recurrences
+    Week 2: Arrays, Linked Lists, Stacks, and Queues
+    Week 3: Sorting Algorithms: Mergesort, Quicksort, Heapsort
+    Week 4: Hash Tables and Collision Resolution
+    Week 5: Binary Search Trees, AVL Trees, and Red-Black Trees
+    Week 6: Graph Representation, BFS, DFS, Topological Sort
+    Week 7: Shortest Paths (Dijkstra, Bellman-Ford) and Minimum Spanning Trees
+    Week 8: Dynamic Programming and Memoization
+    Week 9: Greedy Algorithms and NP-Completeness
+
+    Grading:
+    Homework Assignments - 40%
+    Midterm Exam - 25%
+    Final Exam - 35%
+  `;
+
+  it("parses course code, credits, objectives, weekly topics, and assessments", () => {
+    const parsed = parseSyllabusToReference(refSyllabus);
+    expect(parsed.courseCode).toBe("CS 310");
+    expect(parsed.credits).toBe(3);
+    expect(parsed.learningObjectives.length).toBe(4);
+    expect(parsed.topics.length).toBeGreaterThanOrEqual(8);
+    expect(parsed.assessments.length).toBe(3);
+    expect(parsed.textbook).toContain("Cormen");
+  });
+
+  it("scores a matching student CS syllabus high in ad-hoc mode", () => {
+    const ref = parseSyllabusToReference(refSyllabus);
+    const matchingStudent = `
+      COMP 240: Algorithms and Data Structures
+      Covers asymptotic time and space complexity with Big-O notation and recurrences.
+      Topics include linked lists, stacks, queues, mergesort, quicksort, heapsort, hash tables with collision resolution,
+      binary search trees, AVL trees, Red-Black trees, graph traversal (BFS, DFS, topological sort),
+      Dijkstra shortest path, Bellman-Ford, minimum spanning trees, dynamic programming, memoization,
+      greedy algorithms, and NP-completeness.
+    `;
+    const res = compareSyllabiLocal(matchingStudent, ref, 75);
+    expect(res.overallScore).toBeGreaterThanOrEqual(75);
+    expect(res.recommendation).toBe("Approve");
+  });
+});
+
+describe("generateStandaloneReportHtml & buildDecisionEmailDraft", () => {
+  it("renders institution branding, faculty decision/notes, scores, and escapes HTML", () => {
+    const res = compareSyllabiLocal(
+      "Epidemiology incidence prevalence cohort case-control bias confounding screening sensitivity specificity",
+      DEFAULT_EPI501_COURSE,
+      75
+    );
+    const html = generateStandaloneReportHtml(
+      res,
+      {
+        name: "Alex <Test>",
+        institution: "State University",
+        courseName: "EPI 101",
+      },
+      DEFAULT_EPI501_COURSE,
+      {
+        ...DEFAULT_SETTINGS,
+        institutionName: "University at Albany",
+        departmentName: "CIHS",
+      },
+      {
+        decision: "Conditionally Approved",
+        notes: "Complete screening module assignment.",
+      }
+    );
+
+    expect(html).toContain("University at Albany");
+    expect(html).toContain("CIHS");
+    expect(html).toContain("Alex &lt;Test&gt;");
+    expect(html).toContain(`${res.overallScore}%`);
+    expect(html).toContain("Conditionally Approved");
+    expect(html).toContain("Complete screening module assignment.");
+    expect(html).toContain("Faculty Signature");
+  });
+
+  it("extracts syllabus evidence snippets and student metadata", () => {
+    const sampleText = `State University School of Public Health
+PH 502: Fundamentals of Epidemiologic Methods (3 credits)
+Week 10: Selection bias, recall bias, and differential misclassification.
+Week 11: Confounding and Mantel-Haenszel stratified analysis.`;
+
+    const meta = extractStudentMetadata(sampleText, "PH502.pdf");
+    expect(meta.institution).toContain("State University");
+    expect(meta.courseName).toContain("PH 502");
+
+    const snippets = findEvidenceSnippets(sampleText, ["recall bias", "confounding"], 2);
+    expect(snippets.length).toBe(2);
+    expect(snippets[0]).toContain("recall bias");
+  });
+
+  it("builds a decision email draft reflecting faculty decision and gaps", () => {
+    const res = compareSyllabiLocal(
+      "Basic epidemiology overview covering history and descriptive epidemiology.",
+      DEFAULT_EPI501_COURSE,
+      75
+    );
+    const email = buildDecisionEmailDraft(
+      res,
+      { name: "Sam Lee", institution: "Metro College", courseName: "PUBH 200" },
+      DEFAULT_EPI501_COURSE,
+      { ...DEFAULT_SETTINGS, evaluatorName: "Dr. Smith" },
+      { decision: "Denied", notes: "Please consider enrolling in Fall." }
+    );
+
+    expect(email.subject).toContain("Update");
+    expect(email.body).toContain("Dear Sam Lee");
+    expect(email.body).toContain("Please consider enrolling in Fall.");
+    expect(email.body).toContain("Dr. Smith");
+  });
+});

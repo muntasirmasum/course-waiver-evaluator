@@ -1,0 +1,79 @@
+name: Release Desktop Apps (Windows & macOS)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: "Release tag (e.g. v1.0.0)"
+        required: true
+        default: "v1.0.0"
+
+permissions:
+  contents: write
+
+jobs:
+  publish-tauri:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: "windows-latest"
+            target: "x86_64-pc-windows-msvc"
+            args: "--target x86_64-pc-windows-msvc --bundles nsis,msi"
+          - platform: "macos-latest"
+            target: "aarch64-apple-darwin"
+            args: "--target aarch64-apple-darwin --bundles dmg"
+          - platform: "macos-latest"
+            target: "x86_64-apple-darwin"
+            args: "--target x86_64-apple-darwin --bundles dmg"
+
+    runs-on: ${{ matrix.platform }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: "npm"
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Rust build cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+
+      - name: Install frontend dependencies & run tests
+        run: |
+          npm ci
+          npm test
+
+      - name: Build and attach Tauri installers to GitHub Release
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ inputs.tag_name || github.ref_name }}
+          releaseName: "Course Waiver Evaluator ${{ inputs.tag_name || github.ref_name }}"
+          releaseBody: |
+            ## Downloads
+            - **macOS (Apple Silicon — M1/M2/M3/M4):** `*_aarch64.dmg`
+            - **macOS (Intel):** `*_x64.dmg`
+            - **Windows (64-bit):** `*_x64-setup.exe` (recommended) or `*_x64_en-US.msi`
+
+            ### First-launch note (unsigned community release)
+            - **macOS:** Drag the app into **Applications**. If macOS says the developer cannot be verified, right-click the app -> **Open** (or allow it in **System Settings -> Privacy & Security**).
+            - **Windows:** If Windows SmartScreen appears, click **More info** -> **Run anyway**.
+            - Prefer zero installation? Use the hosted **Web App** directly in your browser — all syllabus processing still runs 100% locally on your computer.
+          releaseDraft: false
+          prerelease: false
+          args: ${{ matrix.args }}
