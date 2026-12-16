@@ -2,6 +2,8 @@
 
 **A lightweight, privacy-first macOS, Windows, and Web app that helps academic faculty compare course syllabi for course waiver and transfer-credit requests.**
 
+**[Launch the Web App (No Install Required) →](https://muntasirmasum.github.io/course-waiver-evaluator/)** | **[Download macOS & Windows Installers →](https://github.com/muntasirmasum/course-waiver-evaluator/releases)**
+
 Every fall and spring, faculty receive waiver requests from students asking to substitute a prior course taken elsewhere. **Course Waiver Evaluator** compares a student's syllabus against your department's syllabus, scores topic coverage and learning objective alignment, highlights matched excerpts and gaps, drafts a student decision email, and exports a signed HTML or PDF report — **100% locally on your device with zero cloud uploads.**
 
 ---
@@ -32,7 +34,7 @@ Choose whichever option works best for you — all three run syllabus parsing an
 ### Option 1: Use the Web App (No Installation Required)
 > Best for quick access or university-managed computers where installing apps requires IT permission.
 
-1. Open the hosted **Web App** link: `https://<YOUR-GITHUB-USERNAME>.github.io/<YOUR-REPO-NAME>/`
+1. Open the hosted **Web App**: [https://muntasirmasum.github.io/course-waiver-evaluator/](https://muntasirmasum.github.io/course-waiver-evaluator/)
 2. Drag and drop your reference syllabus (or pick a saved course) and the student's syllabus.
 3. Click **Compare Syllabi**. Everything runs inside your browser — student files are never uploaded to any server.
 
