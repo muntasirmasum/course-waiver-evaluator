@@ -4,6 +4,8 @@
 
 **[Launch the Web App (No Install Required) →](https://muntasirmasum.github.io/course-waiver-evaluator/)** | **[Download macOS & Windows Installers →](https://github.com/muntasirmasum/course-waiver-evaluator/releases)**
 
+![Course Waiver Evaluator — Evaluation Report showing circular match gauge, faculty decision notes, strengths, and gaps](./docs/screenshot-evaluation.png)
+
 Every fall and spring, faculty receive waiver requests from students asking to substitute a prior course taken elsewhere. **Course Waiver Evaluator** compares a student's syllabus against your department's syllabus, scores topic coverage and learning objective alignment, highlights matched excerpts and gaps, drafts a student decision email, and exports a signed HTML or PDF report — **100% locally on your device with zero cloud uploads.**
 
 ---
