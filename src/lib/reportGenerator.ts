@@ -354,7 +354,13 @@ export function buildReportBodyHtml(
     }
 
     <hr class="rpt-rule" />
-    <p class="meta-line"><strong>Comparison Method:</strong> ${esc(result.method)}</p>
+    <div class="audit-stamp">
+      <strong>Audit &amp; Reproducibility Verification:</strong>
+      Engine: <code>${esc(result.engineVersion || "Deterministic NLP v1.2")}</code> &bull;
+      Rubric Fingerprint: <code>${esc(result.rubricHash || "N/A")}</code> &bull;
+      Syllabus Fingerprint: <code>${esc(result.syllabusHash || "N/A")}</code> &bull;
+      Method: ${esc(result.method)}
+    </div>
 
     ${
       isStudentMode
@@ -413,6 +419,8 @@ export const REPORT_STYLES = `
   .rpt-root ul { margin: 6px 0 12px; padding-left: 20px; }
   .rpt-root li { margin-bottom: 3px; }
   .meta-line { font-size: 12px; color: #475569; }
+  .audit-stamp { font-size: 11px; color: #334155; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px; padding: 8px 10px; margin: 10px 0 14px; }
+  .audit-stamp code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 4px; padding: 1px 4px; font-size: 10.5px; }
   .sig-row { display: flex; gap: 36px; margin-top: 42px; }
   .sig-block { flex: 1; font-size: 12px; color: #475569; }
   .sig-line { border-top: 1px solid #334155; margin-bottom: 5px; }

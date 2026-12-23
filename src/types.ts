@@ -101,6 +101,10 @@ export interface ComparisonResult {
   /** Number of student syllabi combined in this evaluation */
   studentFileCount?: number;
   studentFileNames?: string[];
+  /** Audit-proof deterministic hashes for multi-computer reproducibility verification */
+  engineVersion: string;
+  rubricHash: string;
+  syllabusHash: string;
   aiSummary: string | null;
   scheduleComparison: string | null;
   textbookComparison: string | null;

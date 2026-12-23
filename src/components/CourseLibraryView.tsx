@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import type { OllamaStatus, ReferenceCourse } from "../types";
 import {
+  computeRubricHash,
   parseSyllabusToReference,
   priorityLabel,
   weightToPriority,
@@ -532,6 +533,24 @@ export const CourseLibraryView: React.FC<CourseLibraryViewProps> = ({
                       {selected.credits} credits &bull;{" "}
                       {selected.textbook || "No textbook specified"}
                     </p>
+                    <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[10.5px]">
+                      <span
+                        title="Audit fingerprint — verify colleagues across sections share this exact ID"
+                        className="rounded bg-slate-100 px-2 py-0.5 font-mono font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                      >
+                        {computeRubricHash(selected)}
+                      </span>
+                      {selected.rubricVersion && (
+                        <span className="rounded bg-indigo-50 px-2 py-0.5 font-medium text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300">
+                          {selected.rubricVersion}
+                        </span>
+                      )}
+                      {selected.rubricApprovedBy && (
+                        <span className="text-slate-500 dark:text-slate-400">
+                          Maintained by: {selected.rubricApprovedBy}
+                        </span>
+                      )}
+                    </div>
                   </div>
                   <div className="flex items-center gap-1.5">
                     <button

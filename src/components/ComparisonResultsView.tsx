@@ -13,6 +13,7 @@ import {
   Cpu,
   Download,
   FileSignature,
+  Fingerprint,
   GraduationCap,
   Layers,
   ListChecks,
@@ -601,12 +602,17 @@ export const ComparisonResultsView: React.FC<ComparisonResultsViewProps> = ({
         </div>
       )}
 
-      {/* AI Narrative Summary */}
+      {/* AI Narrative Summary (Strictly Qualitative — Does Not Alter Score) */}
       {result.aiSummary && (
         <div className="rounded-xl border border-indigo-100 bg-white p-4 shadow-2xs dark:border-indigo-900/60 dark:bg-slate-900">
-          <div className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold tracking-wide text-indigo-700 uppercase dark:text-indigo-400">
-            <Sparkles className="h-3.5 w-3.5" />
-            AI Assessment Summary
+          <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-xs font-semibold tracking-wide text-indigo-700 uppercase dark:text-indigo-400">
+              <Sparkles className="h-3.5 w-3.5" />
+              Qualitative AI Review
+            </div>
+            <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-medium text-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-300">
+              Advisory commentary — does not alter deterministic score
+            </span>
           </div>
           <p className="text-sm leading-relaxed text-slate-700 dark:text-slate-300">
             {result.aiSummary}
@@ -916,6 +922,39 @@ export const ComparisonResultsView: React.FC<ComparisonResultsViewProps> = ({
                 ))}
               </tbody>
             </table>
+          </div>
+        </div>
+      )}
+
+      {/* Audit & Reproducibility Verification Stamp */}
+      {result.rubricHash && result.syllabusHash && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200/90 bg-slate-50/80 px-4 py-2.5 text-[11px] text-slate-600 dark:border-slate-800 dark:bg-slate-900/70 dark:text-slate-400">
+          <div className="flex items-center gap-2">
+            <Fingerprint className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+            <span>
+              <strong className="text-slate-800 dark:text-slate-200">
+                Audit-Proof Reproducible Score:
+              </strong>{" "}
+              Any computer running{" "}
+              <code className="rounded bg-white px-1 py-0.5 font-mono text-[10.5px] ring-1 ring-slate-200 dark:bg-slate-800 dark:ring-slate-700">
+                {result.engineVersion}
+              </code>{" "}
+              with matching fingerprints yields the exact same {result.overallScore}% score.
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 font-mono text-[10.5px]">
+            <span
+              title="Rubric fingerprint — changes if any topic, keyword, weight, or required flag is edited"
+              className="rounded bg-white px-2 py-0.5 font-semibold text-slate-700 ring-1 ring-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:ring-slate-700"
+            >
+              {result.rubricHash}
+            </span>
+            <span
+              title="Normalized student syllabus content fingerprint"
+              className="rounded bg-white px-2 py-0.5 font-semibold text-slate-700 ring-1 ring-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:ring-slate-700"
+            >
+              {result.syllabusHash}
+            </span>
           </div>
         </div>
       )}

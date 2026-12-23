@@ -216,7 +216,6 @@ export function App() {
           settings.preferredChatModel
         );
         setChatModel(picked);
-        setMethod((prev) => (prev === "nlp" ? "ollama" : prev));
       } else {
         setMethod("nlp");
       }
@@ -1012,10 +1011,10 @@ export function App() {
                             >
                               <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-slate-100">
                                 <Zap className="h-3.5 w-3.5 text-amber-500" />
-                                Local NLP
+                                Deterministic
                               </div>
                               <span className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
-                                Instant • Offline
+                                100% Reproducible
                               </span>
                             </button>
 
@@ -1031,12 +1030,12 @@ export function App() {
                             >
                               <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-slate-100">
                                 <Cpu className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
-                                Ollama AI
+                                + AI Notes
                               </div>
                               <span className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
                                 {ollamaStatus.running && ollamaStatus.hasChat
-                                  ? "Semantic • Deep"
-                                  : "Not running"}
+                                  ? "Same Score + Review"
+                                  : "Ollama offline"}
                               </span>
                             </button>
                           </div>

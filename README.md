@@ -19,9 +19,10 @@ Every fall and spring, faculty receive waiver requests from students asking to s
 - **Faculty Review & Student Self-Check Modes:**
   - **Faculty Review Mode (Default):** Full evaluation dashboard (overlap vs. non-overlap bar, circular match gauge, clickable evidence snippets), Faculty Decision & Notes, One-Click Student Email Draft, History, and signed HTML/PDF reports.
   - **Student Self-Check Mode:** Students can check how closely their prior coursework aligns *before* submitting a formal request (link directly via [`?mode=student`](https://muntasirmasum.github.io/course-waiver-evaluator/?mode=student)). Locks departmental thresholds and exports an unmistakable *"Unofficial Self-Check"* summary with no faculty signature line.
-- **Strictly Local & FERPA-Friendly:**
-  - **Local NLP (Always Offline, Zero Setup):** Keyword, phrase, and Jaro-Winkler fuzzy topic matching plus stemmed IDF-weighted learning objective alignment.
-  - **Optional Ollama AI (Local or Campus Server):** Connect to [Ollama](https://ollama.com) on your own computer (`http://localhost:11434`) or an on-premise campus server for semantic embeddings, weekly schedule / textbook / assessment rigor analysis, and a follow-up Q&A chat drawer.
+- **Strictly Reproducible, Audit-Proof Scoring (100% Local & FERPA-Friendly):**
+  - **Deterministic Scoring Authority:** Every match score, topic breakdown, objective score, and recommendation is computed by the deterministic Local NLP rubric engine—guaranteeing the **exact same score on every Mac, Windows PC, and browser**.
+  - **Audit Verification Fingerprints:** Every course rubric and exported HTML/PDF report includes a deterministic **Rubric Fingerprint (`RUBRIC-XXXXXXXX`)** and **Syllabus Fingerprint (`SYLL-XXXXXXXX`)** so multi-section teams and accreditation reviewers can verify identical parameters were used.
+  - **Optional Qualitative Ollama AI:** Connect to [Ollama](https://ollama.com) on your computer (`http://localhost:11434`) or an on-premise campus server to layer qualitative narrative comparisons (schedule, textbook, assessment rigor) and follow-up Q&A chat on top of the evaluation **without ever altering the reproducible numeric score**.
 - **Built for Advising Season:**
   - **Click-to-Verify Evidence Snippets:** Click any matched topic row to inspect exact excerpts from the student's syllabus.
   - **Auto-Detected Course Details:** Automatically pre-fills the student's prior course title and institution from the syllabus header.

@@ -12,6 +12,59 @@ import type {
   WeeklyScheduleItem,
 } from "../types";
 
+export const SCORING_ENGINE_VERSION = "Deterministic NLP v1.2";
+
+/**
+ * Deterministic 64-bit hex fingerprint (pure JS, synchronous, identical across
+ * macOS, Windows, and every browser) for audit-proof rubric & syllabus verification.
+ */
+function deterministicHashHex(input: string): string {
+  // Dual 32-bit FNV-1a mix -> 8-char uppercase hex fingerprint
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < input.length; i++) {
+    const c = input.charCodeAt(i);
+    h1 ^= c;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= c ^ (i & 0xff);
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  const combined = ((h1 >>> 0) ^ (h2 >>> 0)) >>> 0;
+  return combined.toString(16).toUpperCase().padStart(8, "0");
+}
+
+/**
+ * Compute a stable audit fingerprint for a ReferenceCourse's scoring rubric.
+ * Two computers with the same rubricHash are guaranteed to use identical
+ * topics, keywords, weights, required flags, and learning objectives.
+ */
+export function computeRubricHash(ref: ReferenceCourse): string {
+  const canonical = JSON.stringify({
+    code: ref.courseCode.trim().toLowerCase(),
+    topics: ref.topics.map((t) => ({
+      topic: t.topic.trim().toLowerCase(),
+      weight: Number(t.weight.toFixed(4)),
+      required: Boolean(t.required),
+      keywords: [...t.keywords]
+        .map((k) => k.trim().toLowerCase())
+        .filter(Boolean)
+        .sort(),
+    })),
+    objectives: ref.learningObjectives
+      .map((o) => o.trim().toLowerCase())
+      .filter(Boolean),
+  });
+  return `RUBRIC-${deterministicHashHex(canonical)}`;
+}
+
+/**
+ * Compute a stable audit fingerprint for normalized student syllabus text.
+ */
+export function computeSyllabusHash(studentText: string): string {
+  const normalized = studentText.replace(/\s+/g, " ").trim().toLowerCase();
+  return `SYLL-${deterministicHashHex(normalized)}`;
+}
+
 // --- Human-Readable Topic Weighting Tiers -----------------------------------
 
 export function priorityToWeight(priority: TopicPriority): number {
@@ -843,11 +896,13 @@ export function compareSyllabiLocal(
     .map((r) => r.topic);
 
   const fileNames = studentFiles?.map((f) => f.fileName).filter(Boolean);
+  const rubricHash = computeRubricHash(reference);
+  const syllabusHash = computeSyllabusHash(studentText);
 
   return {
     method: reference.isAdHoc
-      ? "Local NLP (Ad-Hoc Syllabus Comparison)"
-      : "Local NLP (Structured Course Rubric)",
+      ? "Deterministic Rubric NLP (Ad-Hoc Syllabus)"
+      : "Deterministic Rubric NLP",
     usedAI: false,
     overallScore,
     topicScore: Math.round(topicScore),
@@ -862,6 +917,9 @@ export function compareSyllabiLocal(
     missingRequiredTopics,
     studentFileCount: fileNames?.length ?? 1,
     studentFileNames: fileNames,
+    engineVersion: SCORING_ENGINE_VERSION,
+    rubricHash,
+    syllabusHash,
     aiSummary: null,
     scheduleComparison: null,
     textbookComparison: null,

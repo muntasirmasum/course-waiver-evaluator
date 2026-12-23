@@ -2,18 +2,13 @@ import { invoke } from "@tauri-apps/api/core";
 import type {
   ChatMessage,
   ComparisonResult,
-  ObjectiveCoverageRow,
   OllamaStatus,
   ReferenceCourse,
   StudentSyllabusFile,
-  TopicCoverageRow,
 } from "../types";
 import {
   compareSyllabiLocal,
-  findEvidenceSnippets,
   parseSyllabusToReference,
-  scoreToRecommendation,
-  statusFromScore,
 } from "./nlpEngine";
 
 export const DEFAULT_OLLAMA_HOST = "http://localhost:11434";
@@ -126,24 +121,6 @@ export async function checkOllamaStatus(
   }
 }
 
-async function ollamaEmbed(
-  text: string,
-  model: string,
-  host: string
-): Promise<number[]> {
-  const data = await ollamaRequest<{ embedding?: number[] }>(
-    host,
-    "/api/embeddings",
-    "POST",
-    { model, prompt: text.slice(0, 8000) },
-    60000
-  );
-  if (!Array.isArray(data.embedding) || data.embedding.length === 0) {
-    throw new Error("Empty embedding returned by Ollama.");
-  }
-  return data.embedding;
-}
-
 export async function ollamaChat(
   messages: Array<{ role: "system" | "user" | "assistant"; content: string }>,
   model: string,
@@ -168,26 +145,6 @@ export async function ollamaChat(
   const content = data.message?.content;
   if (!content) throw new Error("Empty chat response returned by Ollama.");
   return content;
-}
-
-function cosineSimilarity(a: number[], b: number[]): number {
-  const n = Math.min(a.length, b.length);
-  let dot = 0;
-  let normA = 0;
-  let normB = 0;
-  for (let i = 0; i < n; i++) {
-    dot += a[i] * b[i];
-    normA += a[i] * a[i];
-    normB += b[i] * b[i];
-  }
-  const denom = Math.sqrt(normA) * Math.sqrt(normB);
-  if (!Number.isFinite(denom) || denom === 0) return 0;
-  return dot / denom;
-}
-
-/** Map nomic-embed cosine similarity (~0.40-0.75 for related academic content) to [0, 1]. */
-function embedCredit(sim: number): number {
-  return Math.min(1, Math.max(0, (sim - 0.4) / 0.35));
 }
 
 function formatReferenceForPrompt(ref: ReferenceCourse): string {
@@ -222,19 +179,21 @@ function formatReferenceForPrompt(ref: ReferenceCourse): string {
   return structuredBlock;
 }
 
-function buildAnalysisPrompt(ref: ReferenceCourse, studentText: string): string {
+function buildQualitativePrompt(
+  ref: ReferenceCourse,
+  studentText: string,
+  deterministic: ComparisonResult
+): string {
   return [
-    "You are assisting academic faculty in evaluating a course waiver / transfer credit request.",
-    "Compare the STUDENT SYLLABUS against the REFERENCE COURSE and judge whether the student's prior course covers equivalent content and rigor.",
+    "You are assisting academic faculty in reviewing a course waiver / transfer credit request.",
+    `A deterministic rubric engine has already calculated the official reproducible match score (${deterministic.overallScore}%, Topic Coverage ${deterministic.topicScore}%, Learning Objectives ${deterministic.objectiveScore}%).`,
+    "Your role is strictly QUALITATIVE review: compare weekly schedules, textbooks/readings, and assessment rigor to provide helpful academic context for the instructor.",
     "",
     "Return ONLY a valid JSON object with these exact keys:",
-    "  overall_alignment: integer 0-100 (how well the student course matches the reference course),",
-    "  summary: 2-4 sentence overall academic assessment explaining whether a waiver is warranted,",
+    "  summary: 2-4 sentence qualitative academic assessment highlighting alignment and any nuances,",
     "  schedule_comparison: concise comparison of weekly topics and depth of coverage,",
-    "  textbook_comparison: concise comparison of textbooks, readings, or level of material,",
-    "  assessment_comparison: concise comparison of exams, assignments, and rigor,",
-    "  strengths: array of strings (key areas where the student's course aligns well),",
-    "  gaps: array of strings (important reference topics or skills missing or under-covered).",
+    "  textbook_comparison: concise comparison of textbooks, readings, or academic level,",
+    "  assessment_comparison: concise comparison of exams, assignments, and rigor.",
     "",
     "=== REFERENCE COURSE ===",
     formatReferenceForPrompt(ref),
@@ -277,8 +236,6 @@ export async function compareSyllabiOllama(
   const {
     host,
     chatModel,
-    embedModel = DEFAULT_EMBED_MODEL,
-    useEmbeddings = true,
     useChat = true,
     threshold = 75,
     studentFiles,
@@ -287,181 +244,69 @@ export async function compareSyllabiOllama(
 
   const say = (msg: string) => onProgress?.(msg);
 
-  // Start with local NLP baseline if embeddings aren't installed/available
-  let topicSummary: TopicCoverageRow[] = [];
-  let objSummary: ObjectiveCoverageRow[] = [];
-  let topicScoreEmbed = 0;
-  let objectiveScoreEmbed = 0;
-  let embeddingScore = 0;
-  let aiNote: string | null = null;
-
-  if (useEmbeddings) {
-    say("Embedding student syllabus...");
-    const studentVec = await ollamaEmbed(studentText, embedModel, host);
-
-    say(`Comparing ${reference.topics.length} topics semantically...`);
-    let weightedCredit = 0;
-    let totalWeight = 0;
-    for (const t of reference.topics) {
-      const topicStr = t.keywords.length
-        ? `${t.topic}: ${t.keywords.join(", ")}`
-        : t.topic;
-      const vec = await ollamaEmbed(topicStr, embedModel, host);
-      const credit = embedCredit(cosineSimilarity(studentVec, vec));
-      weightedCredit += credit * t.weight;
-      totalWeight += t.weight;
-      topicSummary.push({
-        topic: t.topic,
-        category: t.category,
-        weight: t.weight,
-        required: Boolean(t.required),
-        matchPct: Math.round(credit * 100),
-        status: statusFromScore(credit, 1, 0.3),
-        evidenceSnippets: findEvidenceSnippets(
-          studentText,
-          t.keywords.length ? t.keywords : [t.topic],
-          2,
-          studentFiles
-        ),
-      });
-    }
-    topicScoreEmbed = totalWeight > 0 ? (weightedCredit / totalWeight) * 100 : 0;
-
-    if (reference.learningObjectives.length > 0) {
-      say(`Comparing ${reference.learningObjectives.length} learning objectives...`);
-      let objSum = 0;
-      for (const obj of reference.learningObjectives) {
-        const vec = await ollamaEmbed(obj, embedModel, host);
-        const credit = embedCredit(cosineSimilarity(studentVec, vec));
-        objSum += credit;
-        objSummary.push({
-          objective: obj,
-          matchPct: Math.round(credit * 100),
-          status: statusFromScore(credit, 1, 0.3),
-        });
-      }
-      objectiveScoreEmbed = (objSum / reference.learningObjectives.length) * 100;
-    } else if (reference.rawText) {
-      const refVec = await ollamaEmbed(reference.rawText, embedModel, host);
-      const docCredit = embedCredit(cosineSimilarity(studentVec, refVec));
-      objectiveScoreEmbed = docCredit * 100;
-      objSummary = [
-        {
-          objective: "Overall semantic syllabus alignment (document-level embedding)",
-          matchPct: Math.round(objectiveScoreEmbed),
-          status: statusFromScore(docCredit, 0.8, 0.4),
-        },
-      ];
-    } else {
-      objectiveScoreEmbed = topicScoreEmbed;
-    }
-
-    embeddingScore = 0.6 * topicScoreEmbed + 0.4 * objectiveScoreEmbed;
-  } else {
-    const localBaseline = compareSyllabiLocal(
-      studentText,
-      reference,
-      threshold,
-      studentFiles
-    );
-    topicSummary = localBaseline.topicSummary;
-    objSummary = localBaseline.objSummary;
-    topicScoreEmbed = localBaseline.topicScore;
-    objectiveScoreEmbed = localBaseline.objectiveScore;
-    embeddingScore = localBaseline.overallScore;
-    aiNote =
-      "No Ollama embedding model found (e.g. nomic-embed-text); combined Local NLP topic scoring with Ollama chat analysis.";
-  }
+  // 1. Always compute the 100% reproducible, audit-proof deterministic score first.
+  // Ollama NEVER modifies overallScore, topicScore, objectiveScore, or recommendation.
+  say("Computing deterministic rubric score...");
+  const deterministic = compareSyllabiLocal(
+    studentText,
+    reference,
+    threshold,
+    studentFiles
+  );
 
   let aiSummary: string | null = null;
   let scheduleComparison: string | null = null;
   let textbookComparison: string | null = null;
   let assessmentComparison: string | null = null;
-  let strengths = topicSummary
-    .filter((t) => t.status === "Covered")
-    .map((t) => t.topic);
-  let gaps = topicSummary
-    .filter((t) => t.status === "Missing")
-    .map((t) => t.topic);
-  let chatScore: number | null = null;
+  let aiNote: string | null = null;
 
   if (useChat) {
-    say(`Running deep analysis with ${chatModel}...`);
+    say(`Adding qualitative AI review with ${chatModel}...`);
     try {
       const raw = await ollamaChat(
-        [{ role: "user", content: buildAnalysisPrompt(reference, studentText) }],
+        [
+          {
+            role: "user",
+            content: buildQualitativePrompt(reference, studentText, deterministic),
+          },
+        ],
         chatModel,
         host,
         "json"
       );
       const parsed = safeParseJson<{
-        overall_alignment?: number;
         summary?: string;
         schedule_comparison?: string;
         textbook_comparison?: string;
         assessment_comparison?: string;
-        strengths?: string[];
-        gaps?: string[];
       }>(raw);
 
-      if (typeof parsed.overall_alignment === "number" && Number.isFinite(parsed.overall_alignment)) {
-        chatScore = Math.min(100, Math.max(0, Math.round(parsed.overall_alignment)));
-      }
       if (parsed.summary) aiSummary = String(parsed.summary);
-      if (parsed.schedule_comparison) scheduleComparison = String(parsed.schedule_comparison);
-      if (parsed.textbook_comparison) textbookComparison = String(parsed.textbook_comparison);
-      if (parsed.assessment_comparison) assessmentComparison = String(parsed.assessment_comparison);
-      if (Array.isArray(parsed.strengths) && parsed.strengths.length > 0) {
-        strengths = parsed.strengths.map(String);
+      if (parsed.schedule_comparison) {
+        scheduleComparison = String(parsed.schedule_comparison);
       }
-      if (Array.isArray(parsed.gaps) && parsed.gaps.length > 0) {
-        gaps = parsed.gaps.map(String);
+      if (parsed.textbook_comparison) {
+        textbookComparison = String(parsed.textbook_comparison);
+      }
+      if (parsed.assessment_comparison) {
+        assessmentComparison = String(parsed.assessment_comparison);
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      aiNote = `Chat analysis unavailable, using embeddings only: ${msg}`;
+      aiNote = `Qualitative AI review unavailable (${msg}); showing deterministic rubric score only.`;
     }
   }
 
-  const overallScore =
-    chatScore !== null
-      ? Math.round(0.4 * embeddingScore + 0.6 * chatScore)
-      : Math.round(embeddingScore);
-
-  const missingRequiredTopics = topicSummary
-    .filter((t) => t.required && t.status === "Missing")
-    .map((t) => t.topic);
-
-  let recommendation = scoreToRecommendation(overallScore, threshold);
-  if (missingRequiredTopics.length > 0 && recommendation === "Approve") {
-    recommendation = "Needs Review";
-  }
-
-  const fileNames = studentFiles?.map((f) => f.fileName).filter(Boolean);
-
   say("Finalizing report...");
   return {
-    method: `Ollama AI (${chatModel})`,
+    ...deterministic,
+    method: `Deterministic Rubric NLP + Qualitative AI (${chatModel})`,
     usedAI: true,
-    overallScore,
-    topicScore: Math.round(topicScoreEmbed),
-    objectiveScore: Math.round(objectiveScoreEmbed),
-    structuralScore: chatScore,
-    recommendation,
-    approveThreshold: threshold,
-    topicSummary,
-    objSummary,
-    strengths,
-    gaps,
-    missingRequiredTopics,
-    studentFileCount: fileNames?.length ?? 1,
-    studentFileNames: fileNames,
     aiSummary,
     scheduleComparison,
     textbookComparison,
     assessmentComparison,
     aiNote,
-    evaluatedAt: new Date().toISOString(),
   };
 }
 

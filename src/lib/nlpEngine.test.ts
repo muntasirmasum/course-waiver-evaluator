@@ -3,6 +3,8 @@ import { DEFAULT_EPI501_COURSE } from "../data/defaultCourses";
 import {
   combineStudentSyllabi,
   compareSyllabiLocal,
+  computeRubricHash,
+  computeSyllabusHash,
   extractStudentMetadata,
   findEvidenceSnippets,
   jaroWinklerDistance,
@@ -286,5 +288,43 @@ Week 11: Confounding and Mantel-Haenszel stratified analysis.`;
     );
     expect(html).toContain("UNOFFICIAL SELF-CHECK");
     expect(html).not.toContain("Faculty Signature");
+  });
+
+  it("produces strictly identical scores and audit hashes across repeated runs and detects rubric drift", () => {
+    const sample =
+      "Epidemiology incidence prevalence cohort case-control bias confounding screening sensitivity specificity";
+    const run1 = compareSyllabiLocal(sample, DEFAULT_EPI501_COURSE, 75);
+    const run2 = compareSyllabiLocal(
+      sample.replace(/ /g, "   "), // extra whitespace should normalize to identical syllabus hash
+      JSON.parse(JSON.stringify(DEFAULT_EPI501_COURSE)),
+      75
+    );
+
+    expect(run1.overallScore).toBe(run2.overallScore);
+    expect(run1.topicScore).toBe(run2.topicScore);
+    expect(run1.objectiveScore).toBe(run2.objectiveScore);
+    expect(run1.rubricHash).toBe(run2.rubricHash);
+    expect(run1.syllabusHash).toBe(run2.syllabusHash);
+    expect(run1.rubricHash).toMatch(/^RUBRIC-[0-9A-F]{8}$/);
+    expect(run1.syllabusHash).toMatch(/^SYLL-[0-9A-F]{8}$/);
+
+    // Modifying a single topic weight must immediately change the rubric fingerprint
+    const modifiedRef = {
+      ...DEFAULT_EPI501_COURSE,
+      topics: DEFAULT_EPI501_COURSE.topics.map((t, i) =>
+        i === 0 ? { ...t, weight: 0.9 } : t
+      ),
+    };
+    expect(computeRubricHash(modifiedRef)).not.toBe(computeRubricHash(DEFAULT_EPI501_COURSE));
+    expect(computeSyllabusHash(sample)).toBe(run1.syllabusHash);
+
+    const html = generateStandaloneReportHtml(
+      run1,
+      { name: "Audit Student", institution: "U", courseName: "EPI" },
+      DEFAULT_EPI501_COURSE,
+      DEFAULT_SETTINGS
+    );
+    expect(html).toContain(run1.rubricHash);
+    expect(html).toContain(run1.syllabusHash);
   });
 });
