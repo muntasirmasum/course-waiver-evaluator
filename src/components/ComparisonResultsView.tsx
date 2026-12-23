@@ -13,6 +13,8 @@ import {
   Cpu,
   Download,
   FileSignature,
+  GraduationCap,
+  Layers,
   ListChecks,
   Mail,
   PanelLeftClose,
@@ -20,6 +22,8 @@ import {
   Printer,
   Quote,
   RotateCcw,
+  ShieldAlert,
+  ShieldCheck,
   Sparkles,
   Target,
   X,
@@ -32,6 +36,7 @@ import type {
   InstructorDecision,
   ReferenceCourse,
   StudentInfo,
+  UserRoleMode,
 } from "../types";
 import { buildDecisionEmailDraft } from "../lib/reportGenerator";
 
@@ -40,6 +45,7 @@ interface ComparisonResultsViewProps {
   studentInfo: StudentInfo;
   reference: ReferenceCourse;
   settings: AppSettings;
+  roleMode: UserRoleMode;
   instructorDecision: InstructorDecision;
   instructorNotes: string;
   onChangeDecision: (decision: InstructorDecision) => void;
@@ -171,6 +177,7 @@ export const ComparisonResultsView: React.FC<ComparisonResultsViewProps> = ({
   studentInfo,
   reference,
   settings,
+  roleMode,
   instructorDecision,
   instructorNotes,
   onChangeDecision,
@@ -182,6 +189,7 @@ export const ComparisonResultsView: React.FC<ComparisonResultsViewProps> = ({
   onPrintPdf,
   savingReport,
 }) => {
+  const isStudentMode = roleMode === "student";
   const [topicFilter, setTopicFilter] = useState<"All" | CoverageStatus>("All");
   const [expandedTopics, setExpandedTopics] = useState<Set<number>>(new Set());
   const [emailOpen, setEmailOpen] = useState(false);
@@ -234,27 +242,41 @@ export const ComparisonResultsView: React.FC<ComparisonResultsViewProps> = ({
     });
   }
 
+  const missingRequired = result.missingRequiredTopics ?? [];
+  const totalRequiredCount = result.topicSummary.filter((r) => r.required).length;
+
   const recStyles = {
     Approve: {
       banner:
         "border-emerald-200 bg-gradient-to-br from-emerald-50/90 to-white dark:border-emerald-800/70 dark:from-emerald-950/40 dark:to-slate-900",
       badge: "bg-emerald-600 text-white",
       icon: CheckCircle2,
-      headline: "Recommended for Waiver Approval",
+      headline: isStudentMode
+        ? "Strong Candidate to Submit a Waiver Request"
+        : "Recommended for Waiver Approval",
+      label: isStudentMode ? "Strong Match" : "Approve",
     },
     "Needs Review": {
       banner:
         "border-amber-200 bg-gradient-to-br from-amber-50/90 to-white dark:border-amber-800/70 dark:from-amber-950/40 dark:to-slate-900",
       badge: "bg-amber-500 text-white",
       icon: AlertCircle,
-      headline: "Borderline Match — Instructor Review Recommended",
+      headline: isStudentMode
+        ? "Borderline Match — Include Additional Course Materials if Available"
+        : missingRequired.length > 0
+        ? "Required Competency Gap — Instructor Review Required"
+        : "Borderline Match — Instructor Review Recommended",
+      label: isStudentMode ? "Borderline Fit" : "Needs Review",
     },
     Deny: {
       banner:
         "border-rose-200 bg-gradient-to-br from-rose-50/90 to-white dark:border-rose-800/70 dark:from-rose-950/40 dark:to-slate-900",
       badge: "bg-rose-600 text-white",
       icon: XCircle,
-      headline: "Insufficient Overlap — Waiver Not Recommended",
+      headline: isStudentMode
+        ? "Low Overlap — Unlikely to Qualify for a Waiver Alone"
+        : "Insufficient Overlap — Waiver Not Recommended",
+      label: isStudentMode ? "Low Match" : "Deny",
     },
   }[result.recommendation];
 
@@ -270,9 +292,24 @@ export const ComparisonResultsView: React.FC<ComparisonResultsViewProps> = ({
     Partial: result.topicSummary.filter((r) => r.status === "Partial").length,
     Missing: result.topicSummary.filter((r) => r.status === "Missing").length,
   };
+  const totalTopics = Math.max(1, result.topicSummary.length);
 
   return (
     <div className="space-y-4">
+      {/* Student Self-Check Disclaimer Banner */}
+      {isStudentMode && (
+        <div className="flex items-start gap-2.5 rounded-xl border border-sky-200 bg-sky-50/80 px-3.5 py-2.5 text-xs text-sky-900 dark:border-sky-800/70 dark:bg-sky-950/50 dark:text-sky-200">
+          <GraduationCap className="mt-0.5 h-4 w-4 shrink-0 text-sky-600 dark:text-sky-400" />
+          <div>
+            <span className="font-semibold">Unofficial Student Self-Check:</span>{" "}
+            This preview estimates how closely your prior coursework matches{" "}
+            <strong>{reference.courseName}</strong> before you submit a formal
+            waiver request. If you covered missing topics in a second course, try
+            uploading both syllabi together. Only course faculty can approve a waiver.
+          </div>
+        </div>
+      )}
+
       {/* Header + Action Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex items-center gap-2.5">
@@ -292,9 +329,17 @@ export const ComparisonResultsView: React.FC<ComparisonResultsViewProps> = ({
             )}
           </button>
           <div>
-            <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-              Evaluation Report
-            </h2>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                {isStudentMode ? "Self-Check Summary" : "Evaluation Report"}
+              </h2>
+              {(result.studentFileCount ?? 1) > 1 && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-indigo-100 px-2 py-0.5 text-[10.5px] font-semibold text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300">
+                  <Layers className="h-3 w-3" />
+                  {result.studentFileCount} syllabi combined
+                </span>
+              )}
+            </div>
             <p className="text-xs text-slate-500 dark:text-slate-400">
               {studentInfo.name.trim() || "Student"} &rarr; {reference.courseName} &bull;{" "}
               <span className="font-medium text-slate-600 dark:text-slate-300">
@@ -308,20 +353,26 @@ export const ComparisonResultsView: React.FC<ComparisonResultsViewProps> = ({
           <button
             type="button"
             onClick={onNextStudent}
-            title="Keep reference course & clear student syllabus for the next request"
+            title={
+              isStudentMode
+                ? "Clear uploaded syllabi and check another course"
+                : "Keep reference course & clear student syllabus for the next request"
+            }
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 shadow-2xs transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
           >
             <RotateCcw className="h-3.5 w-3.5" />
-            Next Student
+            {isStudentMode ? "Start Over" : "Next Student"}
           </button>
-          <button
-            type="button"
-            onClick={openEmailModal}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50/70 px-2.5 py-1.5 text-xs font-medium text-indigo-700 shadow-2xs transition hover:bg-indigo-100/70 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300 dark:hover:bg-indigo-900/60"
-          >
-            <Mail className="h-3.5 w-3.5" />
-            Email Draft
-          </button>
+          {!isStudentMode && (
+            <button
+              type="button"
+              onClick={openEmailModal}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50/70 px-2.5 py-1.5 text-xs font-medium text-indigo-700 shadow-2xs transition hover:bg-indigo-100/70 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300 dark:hover:bg-indigo-900/60"
+            >
+              <Mail className="h-3.5 w-3.5" />
+              Email Draft
+            </button>
+          )}
           <button
             type="button"
             onClick={onSaveHtml}
@@ -329,7 +380,11 @@ export const ComparisonResultsView: React.FC<ComparisonResultsViewProps> = ({
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 shadow-2xs transition hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
           >
             <Download className="h-3.5 w-3.5" />
-            {savingReport ? "Saving..." : "Save HTML"}
+            {savingReport
+              ? "Saving..."
+              : isStudentMode
+              ? "Save Summary"
+              : "Save HTML"}
           </button>
           <button
             type="button"
@@ -342,6 +397,25 @@ export const ComparisonResultsView: React.FC<ComparisonResultsViewProps> = ({
         </div>
       </div>
 
+      {/* Required Competency Gate Alert (prevents percentage hiding critical CEPH/concentration gaps) */}
+      {missingRequired.length > 0 && (
+        <div className="flex items-start gap-2.5 rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-3 text-xs text-rose-900 dark:border-rose-800 dark:bg-rose-950/50 dark:text-rose-200">
+          <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" />
+          <div>
+            <div className="font-semibold">
+              Missing {missingRequired.length} Required Competenc
+              {missingRequired.length === 1 ? "y" : "ies"}:{" "}
+              {missingRequired.join(", ")}
+            </div>
+            <p className="mt-0.5 text-[11.5px] opacity-90">
+              {isStudentMode
+                ? "These topics are marked as required for this course. Before applying, check whether another prior course covered them (you can upload multiple syllabi together) or gather supporting assignments."
+                : "Because non-negotiable course competencies are missing, automated approval is held at Needs Review regardless of overall match percentage."}
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* Warning Note if AI degraded */}
       {result.aiNote && (
         <div className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-800 dark:border-amber-800/70 dark:bg-amber-950/50 dark:text-amber-200">
@@ -352,7 +426,7 @@ export const ComparisonResultsView: React.FC<ComparisonResultsViewProps> = ({
         </div>
       )}
 
-      {/* Main Verdict & Circular Score Gauge */}
+      {/* Main Verdict, Circular Score Gauge & Overlap Breakdown Dashboard Bar */}
       <div className={`rounded-2xl border p-4 shadow-2xs ${recStyles.banner}`}>
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-4">
@@ -366,17 +440,40 @@ export const ComparisonResultsView: React.FC<ComparisonResultsViewProps> = ({
                   className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold ${recStyles.badge}`}
                 >
                   <RecIcon className="h-3.5 w-3.5" />
-                  {result.recommendation}
+                  {recStyles.label}
                 </span>
                 <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Threshold: &ge;{result.approveThreshold}%
+                  Target: &ge;{result.approveThreshold}%
                 </span>
+                {totalRequiredCount > 0 && (
+                  <span
+                    className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${
+                      missingRequired.length === 0
+                        ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300"
+                        : "bg-rose-100 text-rose-800 dark:bg-rose-950/70 dark:text-rose-300"
+                    }`}
+                  >
+                    {missingRequired.length === 0 ? (
+                      <>
+                        <ShieldCheck className="h-3 w-3" />
+                        All {totalRequiredCount} Required Met
+                      </>
+                    ) : (
+                      <>
+                        <ShieldAlert className="h-3 w-3" />
+                        {missingRequired.length}/{totalRequiredCount} Required Missing
+                      </>
+                    )}
+                  </span>
+                )}
               </div>
               <div className="mt-1 text-sm font-semibold text-slate-900 dark:text-slate-100">
                 {recStyles.headline}
               </div>
               <div className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                Advisory decision based on syllabus alignment. Record your final decision below before exporting.
+                {isStudentMode
+                  ? "Unofficial estimate based on syllabus overlap. Final decisions rest with course faculty."
+                  : "Advisory score combining weighted topic coverage (60%) and learning objectives (40%)."}
               </div>
             </div>
           </div>
@@ -413,46 +510,96 @@ export const ComparisonResultsView: React.FC<ComparisonResultsViewProps> = ({
             )}
           </div>
         </div>
+
+        {/* Overlap vs. Non-Overlap Proportional Dashboard Bar */}
+        {result.topicSummary.length > 0 && (
+          <div className="mt-4 border-t border-slate-200/70 pt-3 dark:border-slate-800/80">
+            <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+              <span className="font-semibold text-slate-600 dark:text-slate-300">
+                Topic Overlap vs. Non-Overlap Breakdown
+              </span>
+              <div className="flex items-center gap-3">
+                <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400">
+                  <span className="h-2 w-2 rounded-full bg-emerald-500" />
+                  {counts.Covered} Covered
+                </span>
+                <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-400">
+                  <span className="h-2 w-2 rounded-full bg-amber-400" />
+                  {counts.Partial} Partial
+                </span>
+                <span className="inline-flex items-center gap-1 text-rose-700 dark:text-rose-400">
+                  <span className="h-2 w-2 rounded-full bg-rose-500" />
+                  {counts.Missing} Missing
+                </span>
+              </div>
+            </div>
+            <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-slate-200/70 dark:bg-slate-800">
+              {counts.Covered > 0 && (
+                <div
+                  style={{ width: `${(counts.Covered / totalTopics) * 100}%` }}
+                  className="bg-emerald-500 transition-all"
+                  title={`${counts.Covered} Covered`}
+                />
+              )}
+              {counts.Partial > 0 && (
+                <div
+                  style={{ width: `${(counts.Partial / totalTopics) * 100}%` }}
+                  className="bg-amber-400 transition-all"
+                  title={`${counts.Partial} Partial`}
+                />
+              )}
+              {counts.Missing > 0 && (
+                <div
+                  style={{ width: `${(counts.Missing / totalTopics) * 100}%` }}
+                  className="bg-rose-500 transition-all"
+                  title={`${counts.Missing} Missing`}
+                />
+              )}
+            </div>
+          </div>
+        )}
       </div>
 
-      {/* Faculty Final Decision & Notes Card (baked into HTML/PDF & Email) */}
-      <div className="rounded-xl border border-slate-200/90 bg-white p-4 shadow-2xs dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 text-xs font-semibold tracking-wide text-slate-700 uppercase dark:text-slate-200">
-            <FileSignature className="h-3.5 w-3.5 text-indigo-500" />
-            Faculty Decision &amp; Notes
-            <span className="font-normal text-slate-400 normal-case dark:text-slate-500">
-              (included in exported report &amp; email)
-            </span>
+      {/* Faculty Final Decision & Notes Card (Faculty Mode only) */}
+      {!isStudentMode && (
+        <div className="rounded-xl border border-slate-200/90 bg-white p-4 shadow-2xs dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-xs font-semibold tracking-wide text-slate-700 uppercase dark:text-slate-200">
+              <FileSignature className="h-3.5 w-3.5 text-indigo-500" />
+              Faculty Decision &amp; Notes
+              <span className="font-normal text-slate-400 normal-case dark:text-slate-500">
+                (included in exported report &amp; email)
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {DECISIONS.map((d) => {
+                const active = instructorDecision === d.value;
+                return (
+                  <button
+                    key={d.value}
+                    type="button"
+                    onClick={() => onChangeDecision(d.value)}
+                    className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
+                      active
+                        ? d.activeCls
+                        : "border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+                    }`}
+                  >
+                    {d.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            {DECISIONS.map((d) => {
-              const active = instructorDecision === d.value;
-              return (
-                <button
-                  key={d.value}
-                  type="button"
-                  onClick={() => onChangeDecision(d.value)}
-                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
-                    active
-                      ? d.activeCls
-                      : "border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
-                  }`}
-                >
-                  {d.label}
-                </button>
-              );
-            })}
-          </div>
+          <textarea
+            value={instructorNotes}
+            onChange={(e) => onChangeNotes(e.target.value)}
+            rows={2}
+            placeholder="Optional instructor rationale, conditions (e.g., complete screening module), or registrar notes..."
+            className="mt-2.5 w-full resize-y rounded-lg border border-slate-200 bg-slate-50/50 px-3 py-2 text-xs text-slate-800 placeholder:text-slate-400 focus:border-indigo-400 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:bg-slate-800"
+          />
         </div>
-        <textarea
-          value={instructorNotes}
-          onChange={(e) => onChangeNotes(e.target.value)}
-          rows={2}
-          placeholder="Optional instructor rationale, conditions (e.g., complete screening module), or registrar notes..."
-          className="mt-2.5 w-full resize-y rounded-lg border border-slate-200 bg-slate-50/50 px-3 py-2 text-xs text-slate-800 placeholder:text-slate-400 focus:border-indigo-400 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:bg-slate-800"
-        />
-      </div>
+      )}
 
       {/* AI Narrative Summary */}
       {result.aiSummary && (
@@ -628,8 +775,17 @@ export const ComparisonResultsView: React.FC<ComparisonResultsViewProps> = ({
                               <span className="w-3.5 shrink-0" />
                             )}
                             <div>
-                              <div className="font-medium text-slate-800 dark:text-slate-100">
-                                {row.topic}
+                              <div className="flex flex-wrap items-center gap-1.5 font-medium text-slate-800 dark:text-slate-100">
+                                <span>{row.topic}</span>
+                                {row.required && (
+                                  <span
+                                    title="Required Competency"
+                                    className="inline-flex items-center gap-0.5 rounded bg-amber-100 px-1.5 py-0.5 text-[9.5px] font-bold tracking-wide text-amber-800 uppercase dark:bg-amber-950/70 dark:text-amber-300"
+                                  >
+                                    <ShieldCheck className="h-2.5 w-2.5" />
+                                    Required
+                                  </span>
+                                )}
                               </div>
                               {row.matchedKeywords &&
                                 row.matchedKeywords.length > 0 && (

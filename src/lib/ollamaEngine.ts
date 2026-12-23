@@ -5,6 +5,7 @@ import type {
   ObjectiveCoverageRow,
   OllamaStatus,
   ReferenceCourse,
+  StudentSyllabusFile,
   TopicCoverageRow,
 } from "../types";
 import {
@@ -200,10 +201,14 @@ function formatReferenceForPrompt(ref: ReferenceCourse): string {
     .map((a) => `- ${a.type} (${a.weight}%): ${a.description}`)
     .join("\n");
 
+  const requiredTopics = ref.topics.filter((t) => t.required).map((t) => t.topic);
   const structuredBlock = [
     `COURSE: ${ref.courseName} (${ref.credits} credits), ${ref.institution}`,
     `TEXTBOOK: ${ref.textbook}`,
     ref.topics.length ? `\nTOPICS: ${ref.topics.map((t) => t.topic).join("; ")}` : "",
+    requiredTopics.length
+      ? `\nREQUIRED / NON-NEGOTIABLE COMPETENCIES: ${requiredTopics.join("; ")}`
+      : "",
     objs ? `\nLEARNING OBJECTIVES:\n${objs}` : "",
     sched ? `\nWEEKLY SCHEDULE:\n${sched}` : "",
     assess ? `\nASSESSMENTS:\n${assess}` : "",
@@ -260,6 +265,7 @@ export interface OllamaCompareOptions {
   useEmbeddings?: boolean;
   useChat?: boolean;
   threshold?: number;
+  studentFiles?: StudentSyllabusFile[];
   onProgress?: (message: string) => void;
 }
 
@@ -275,6 +281,7 @@ export async function compareSyllabiOllama(
     useEmbeddings = true,
     useChat = true,
     threshold = 75,
+    studentFiles,
     onProgress,
   } = options;
 
@@ -307,12 +314,14 @@ export async function compareSyllabiOllama(
         topic: t.topic,
         category: t.category,
         weight: t.weight,
+        required: Boolean(t.required),
         matchPct: Math.round(credit * 100),
         status: statusFromScore(credit, 1, 0.3),
         evidenceSnippets: findEvidenceSnippets(
           studentText,
           t.keywords.length ? t.keywords : [t.topic],
-          2
+          2,
+          studentFiles
         ),
       });
     }
@@ -349,7 +358,12 @@ export async function compareSyllabiOllama(
 
     embeddingScore = 0.6 * topicScoreEmbed + 0.4 * objectiveScoreEmbed;
   } else {
-    const localBaseline = compareSyllabiLocal(studentText, reference, threshold);
+    const localBaseline = compareSyllabiLocal(
+      studentText,
+      reference,
+      threshold,
+      studentFiles
+    );
     topicSummary = localBaseline.topicSummary;
     objSummary = localBaseline.objSummary;
     topicScoreEmbed = localBaseline.topicScore;
@@ -414,6 +428,17 @@ export async function compareSyllabiOllama(
       ? Math.round(0.4 * embeddingScore + 0.6 * chatScore)
       : Math.round(embeddingScore);
 
+  const missingRequiredTopics = topicSummary
+    .filter((t) => t.required && t.status === "Missing")
+    .map((t) => t.topic);
+
+  let recommendation = scoreToRecommendation(overallScore, threshold);
+  if (missingRequiredTopics.length > 0 && recommendation === "Approve") {
+    recommendation = "Needs Review";
+  }
+
+  const fileNames = studentFiles?.map((f) => f.fileName).filter(Boolean);
+
   say("Finalizing report...");
   return {
     method: `Ollama AI (${chatModel})`,
@@ -422,12 +447,15 @@ export async function compareSyllabiOllama(
     topicScore: Math.round(topicScoreEmbed),
     objectiveScore: Math.round(objectiveScoreEmbed),
     structuralScore: chatScore,
-    recommendation: scoreToRecommendation(overallScore, threshold),
+    recommendation,
     approveThreshold: threshold,
     topicSummary,
     objSummary,
     strengths,
     gaps,
+    missingRequiredTopics,
+    studentFileCount: fileNames?.length ?? 1,
+    studentFileNames: fileNames,
     aiSummary,
     scheduleComparison,
     textbookComparison,

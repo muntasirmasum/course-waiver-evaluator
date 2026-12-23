@@ -38,8 +38,8 @@ export const WALKTHROUGH_STEPS: TourStep[] = [
     id: "reference",
     title: "1. Pick or Upload the Reference Course",
     description:
-      "Choose a saved course from your library (EPI 501 is pre-loaded as an example), or toggle to 'Upload Syllabus' to drag-and-drop any reference syllabus PDF, Word (.docx), or text file on the fly.",
-    tip: "Use 'Upload Syllabus' for one-off courses, or save recurring courses in the Courses tab.",
+      "Choose a saved course from your library (EPI 501 is pre-loaded), or toggle to 'Upload Syllabus' to drop any reference syllabus PDF, Word (.docx), or text file — a Guided Weighting Wizard automatically walks you through setting Low/Standard/Core weights and marking non-negotiable Required Competencies.",
+    tip: "Save weighted rubrics to the Courses tab and export a shared JSON repository so multiple sections stay consistent.",
     target: "reference-section",
     preferredSide: "right",
     icon: BookOpen,
@@ -47,10 +47,10 @@ export const WALKTHROUGH_STEPS: TourStep[] = [
   },
   {
     id: "student",
-    title: "2. Drop the Student's Syllabus",
+    title: "2. Drop One or Multiple Student Syllabi",
     description:
-      "Enter the student's name, prior institution, and prior course title (for the printable report), then drag and drop their syllabus PDF, Word doc, or TXT directly onto the upload box—or paste the text.",
-    tip: "You can drop a new file right on top of an existing one to replace it.",
+      "Enter the student's details (prior course title and institution are auto-detected), then drop one or multiple prior syllabi (PDF, Word, or TXT) to evaluate whether 1 or 2+ prior courses together cover your course.",
+    tip: "When multiple syllabi are combined, matched evidence excerpts tag which file covered each topic. Students can also switch to Student mode in the sidebar for an unofficial self-check.",
     target: "student-section",
     preferredSide: "right",
     icon: FileText,

@@ -1,9 +1,23 @@
+export type TopicPriority = "core" | "standard" | "supporting";
+
 export interface TopicItem {
   topic: string;
   keywords: string[];
   weight: number;
   category: string;
+  /** Non-negotiable CEPH / program / concentration competency that cannot be silently missed */
+  required?: boolean;
 }
+
+export interface StudentSyllabusFile {
+  id: string;
+  fileName: string;
+  text: string;
+  pageCount?: number;
+  warning?: string;
+}
+
+export type UserRoleMode = "faculty" | "student";
 
 export interface WeeklyScheduleItem {
   week: number;
@@ -28,6 +42,9 @@ export interface ReferenceCourse {
   learningObjectives: string[];
   weeklySchedule: WeeklyScheduleItem[];
   assessments: AssessmentItem[];
+  /** Optional departmental rubric metadata for multi-section consistency */
+  rubricVersion?: string;
+  rubricApprovedBy?: string;
   /** Original raw syllabus text if imported from a syllabus file or ad-hoc upload */
   rawText?: string;
   /** True for built-in example courses shipped with the app */
@@ -53,6 +70,7 @@ export interface TopicCoverageRow {
   topic: string;
   category: string;
   weight: number;
+  required?: boolean;
   matchPct: number;
   status: CoverageStatus;
   matchedKeywords?: string[];
@@ -78,6 +96,11 @@ export interface ComparisonResult {
   objSummary: ObjectiveCoverageRow[];
   strengths: string[];
   gaps: string[];
+  /** Topics marked `required: true` that were Missing in the student syllabus(es) */
+  missingRequiredTopics: string[];
+  /** Number of student syllabi combined in this evaluation */
+  studentFileCount?: number;
+  studentFileNames?: string[];
   aiSummary: string | null;
   scheduleComparison: string | null;
   textbookComparison: string | null;

@@ -15,8 +15,10 @@ import {
   Scale,
   Settings as SettingsIcon,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   Sun,
+  UserCheck,
   Zap,
 } from "lucide-react";
 import type {
@@ -27,9 +29,12 @@ import type {
   OllamaStatus,
   ReferenceCourse,
   StudentInfo,
+  StudentSyllabusFile,
   ThemePreference,
+  UserRoleMode,
 } from "./types";
 import {
+  combineStudentSyllabi,
   compareSyllabiLocal,
   extractStudentMetadata,
   parseSyllabusToReference,
@@ -58,6 +63,8 @@ import {
 import { DEFAULT_EPI501_COURSE } from "./data/defaultCourses";
 import { isUsableText } from "./lib/extractors";
 import { SyllabusDropzone } from "./components/SyllabusDropzone";
+import { MultiSyllabusDropzone } from "./components/MultiSyllabusDropzone";
+import { TopicWeightingModal } from "./components/TopicWeightingModal";
 import { ComparisonResultsView } from "./components/ComparisonResultsView";
 import { ChatDrawer } from "./components/ChatDrawer";
 import { CourseLibraryView } from "./components/CourseLibraryView";
@@ -116,7 +123,18 @@ const EMPTY_OLLAMA: OllamaStatus = {
   models: [],
 };
 
+function detectInitialRoleMode(): UserRoleMode {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("mode")?.toLowerCase() === "student") return "student";
+  } catch {
+    // ignore
+  }
+  return "faculty";
+}
+
 export function App() {
+  const [roleMode, setRoleMode] = useState<UserRoleMode>(detectInitialRoleMode);
   const [activeTab, setActiveTab] = useState<NavTab>("evaluate");
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
   const [courses, setCourses] = useState<ReferenceCourse[]>(() => loadCourses());
@@ -130,15 +148,17 @@ export function App() {
   const [adHocRefName, setAdHocRefName] = useState("");
   const [adHocRefText, setAdHocRefText] = useState("");
   const [adHocRefFile, setAdHocRefFile] = useState<string | null>(null);
+  const [adHocParsedRef, setAdHocParsedRef] = useState<ReferenceCourse | null>(null);
+  const [weightingModalOpen, setWeightingModalOpen] = useState(false);
 
-  // Student syllabus & metadata state
+  // Student syllabus (supports 1 or multiple uploaded syllabi!) & metadata state
   const [studentInfo, setStudentInfo] = useState<StudentInfo>({
     name: "",
     institution: "",
     courseName: "",
   });
-  const [studentText, setStudentText] = useState("");
-  const [studentFile, setStudentFile] = useState<string | null>(null);
+  const [studentFiles, setStudentFiles] = useState<StudentSyllabusFile[]>([]);
+  const [studentPastedText, setStudentPastedText] = useState("");
   const [autoDetectedHint, setAutoDetectedHint] = useState(false);
 
   // Engine & threshold state
@@ -160,7 +180,17 @@ export function App() {
   const [inputsCollapsed, setInputsCollapsed] = useState(false);
   const [savingReport, setSavingReport] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
-  const [tourOpen, setTourOpen] = useState<boolean>(() => !hasSeenWalkthrough());
+  const [tourOpen, setTourOpen] = useState<boolean>(
+    () => !hasSeenWalkthrough() && detectInitialRoleMode() === "faculty"
+  );
+
+  const isStudentMode = roleMode === "student";
+
+  // Effective combined student syllabus text
+  const combinedStudentText = useMemo(() => {
+    if (studentFiles.length > 0) return combineStudentSyllabi(studentFiles);
+    return studentPastedText;
+  }, [studentFiles, studentPastedText]);
 
   // Apply Light / Dark / System theme to <html>
   useEffect(() => {
@@ -228,14 +258,22 @@ export function App() {
   );
 
   const canRun = useMemo(() => {
-    if (!isUsableText(studentText, 30)) return false;
+    if (!isUsableText(combinedStudentText, 30)) return false;
     if (refMode === "library") return selectedLibraryCourse !== null;
     return isUsableText(adHocRefText, 30);
-  }, [studentText, refMode, selectedLibraryCourse, adHocRefText]);
+  }, [combinedStudentText, refMode, selectedLibraryCourse, adHocRefText]);
 
   function showToast(msg: string) {
     setToast(msg);
     setTimeout(() => setToast(null), 3200);
+  }
+
+  function handleSwitchRole(nextRole: UserRoleMode) {
+    setRoleMode(nextRole);
+    if (nextRole === "student") {
+      setActiveTab("evaluate");
+      setThreshold(settings.defaultApproveThreshold);
+    }
   }
 
   function handleUpdateSettings(next: AppSettings) {
@@ -261,36 +299,64 @@ export function App() {
     saveCourses(next);
   }
 
-  // Auto-detect student's prior course title & institution when dropping a file
-  function handleStudentSyllabusChange(text: string, fileName: string | null) {
-    setStudentText(text);
-    setStudentFile(fileName);
-    if (!text.trim()) {
+  // Handle uploading an ad-hoc reference syllabus: parse topics and automatically
+  // launch the Guided Topic Weighting Wizard for faculty!
+  function handleAdHocRefChange(text: string, fileName: string | null) {
+    setAdHocRefText(text);
+    setAdHocRefFile(fileName);
+    if (!isUsableText(text, 30)) {
+      setAdHocParsedRef(null);
+      return;
+    }
+    const parsed = parseSyllabusToReference(text, {
+      courseName:
+        adHocRefName.trim() || fileName?.replace(/\.[^.]+$/, "") || undefined,
+      institution: settings.institutionName || undefined,
+    });
+    setAdHocParsedRef(parsed);
+    if (!adHocRefName.trim() && parsed.courseName) {
+      setAdHocRefName(parsed.courseName);
+    }
+    // Automatically walk faculty through topic weighting when a file is uploaded
+    if (!isStudentMode && fileName) {
+      setWeightingModalOpen(true);
+    }
+  }
+
+  // Auto-detect student's prior course title & institution from uploaded files
+  function handleStudentFilesChange(nextFiles: StudentSyllabusFile[]) {
+    setStudentFiles(nextFiles);
+    if (nextFiles.length === 0) {
       setAutoDetectedHint(false);
       return;
     }
-    if (fileName && (!studentInfo.courseName.trim() || !studentInfo.institution.trim())) {
-      const detected = extractStudentMetadata(text, fileName);
-      if (detected.courseName || detected.institution) {
+    if (!studentInfo.courseName.trim() || !studentInfo.institution.trim()) {
+      const detectedTitles: string[] = [];
+      let detectedInst: string | undefined;
+      for (const f of nextFiles) {
+        const d = extractStudentMetadata(f.text, f.fileName);
+        if (d.courseName) detectedTitles.push(d.courseName);
+        if (!detectedInst && d.institution) detectedInst = d.institution;
+      }
+      if (detectedTitles.length > 0 || detectedInst) {
         setStudentInfo((prev) => ({
           ...prev,
           courseName: prev.courseName.trim()
             ? prev.courseName
-            : detected.courseName ?? "",
+            : detectedTitles.join(" + "),
           institution: prev.institution.trim()
             ? prev.institution
-            : detected.institution ?? "",
+            : detectedInst ?? "",
         }));
         setAutoDetectedHint(true);
       }
     }
   }
 
-  // Keep reference course & threshold, clear only student inputs & current report
   function handleNextStudent() {
     setStudentInfo({ name: "", institution: "", courseName: "" });
-    setStudentText("");
-    setStudentFile(null);
+    setStudentFiles([]);
+    setStudentPastedText("");
     setAutoDetectedHint(false);
     setResult(null);
     setEvaluatedRef(null);
@@ -299,10 +365,13 @@ export function App() {
     setInstructorNotes("");
     setRunError(null);
     setInputsCollapsed(false);
-    showToast("Ready for next student syllabus.");
+    showToast(
+      isStudentMode
+        ? "Cleared — ready to check another course."
+        : "Ready for next student syllabus."
+    );
   }
 
-  // Persist instructor decision & notes back into the active History record
   function persistDecisionToHistory(
     decision: InstructorDecision,
     notes: string,
@@ -340,6 +409,11 @@ export function App() {
       const refCourse: ReferenceCourse =
         refMode === "library" && selectedLibraryCourse
           ? selectedLibraryCourse
+          : adHocParsedRef
+          ? {
+              ...adHocParsedRef,
+              courseName: adHocRefName.trim() || adHocParsedRef.courseName,
+            }
           : parseSyllabusToReference(adHocRefText, {
               courseName:
                 adHocRefName.trim() ||
@@ -347,6 +421,11 @@ export function App() {
                 undefined,
               institution: settings.institutionName || undefined,
             });
+
+      const effectiveThreshold = isStudentMode
+        ? settings.defaultApproveThreshold
+        : threshold;
+      const activeFiles = studentFiles.length > 0 ? studentFiles : undefined;
 
       let compResult: ComparisonResult;
       const ollamaReady = ollamaStatus.running && ollamaStatus.hasChat;
@@ -357,47 +436,60 @@ export function App() {
             ollamaStatus.installedEmbed,
             settings.preferredEmbedModel
           );
-          compResult = await compareSyllabiOllama(studentText, refCourse, {
+          compResult = await compareSyllabiOllama(combinedStudentText, refCourse, {
             host: settings.ollamaHost,
             chatModel: chatModel || pickDefaultChatModel(ollamaStatus.installedChat),
             embedModel,
             useEmbeddings: ollamaStatus.hasEmbed,
             useChat: true,
-            threshold,
+            threshold: effectiveThreshold,
+            studentFiles: activeFiles,
             onProgress: (m) => setProgressMsg(m),
           });
         } catch (err) {
-          compResult = compareSyllabiLocal(studentText, refCourse, threshold);
+          compResult = compareSyllabiLocal(
+            combinedStudentText,
+            refCourse,
+            effectiveThreshold,
+            activeFiles
+          );
           compResult.aiNote = `Ollama analysis failed (${
             err instanceof Error ? err.message : "connection error"
           }); fell back to Local NLP.`;
         }
       } else {
         setProgressMsg("Analyzing topics and learning objectives locally...");
-        compResult = compareSyllabiLocal(studentText, refCourse, threshold);
+        compResult = compareSyllabiLocal(
+          combinedStudentText,
+          refCourse,
+          effectiveThreshold,
+          activeFiles
+        );
       }
 
       const recordId = `eval-${Date.now()}`;
       setEvaluatedRef(refCourse);
       setResult(compResult);
-      setActiveRecordId(recordId);
+      setActiveRecordId(isStudentMode ? null : recordId);
       setInstructorDecision("Pending");
       setInstructorNotes("");
 
-      const record: EvaluationRecord = {
-        id: recordId,
-        createdAt: compResult.evaluatedAt,
-        studentInfo: { ...studentInfo },
-        referenceCourseName: refCourse.courseName,
-        referenceCourseId: refCourse.id,
-        isAdHoc: Boolean(refCourse.isAdHoc),
-        result: compResult,
-        instructorDecision: "Pending",
-        instructorNotes: "",
-      };
-      const nextHistory = [record, ...history].slice(0, 50);
-      setHistory(nextHistory);
-      saveHistory(nextHistory);
+      if (!isStudentMode) {
+        const record: EvaluationRecord = {
+          id: recordId,
+          createdAt: compResult.evaluatedAt,
+          studentInfo: { ...studentInfo },
+          referenceCourseName: refCourse.courseName,
+          referenceCourseId: refCourse.id,
+          isAdHoc: Boolean(refCourse.isAdHoc),
+          result: compResult,
+          instructorDecision: "Pending",
+          instructorNotes: "",
+        };
+        const nextHistory = [record, ...history].slice(0, 50);
+        setHistory(nextHistory);
+        saveHistory(nextHistory);
+      }
     } catch (err) {
       setRunError(
         err instanceof Error ? err.message : "Comparison failed unexpectedly."
@@ -415,8 +507,9 @@ export function App() {
       const saved = await saveHtmlReport(result, studentInfo, evaluatedRef, settings, {
         decision: instructorDecision,
         notes: instructorNotes,
+        roleMode,
       });
-      if (saved) showToast(`Report saved: ${saved.split(/[\\/]/).pop()}`);
+      if (saved) showToast(`Saved: ${saved.split(/[\\/]/).pop()}`);
     } catch (err) {
       showToast(
         `Could not save report: ${err instanceof Error ? err.message : "error"}`
@@ -448,19 +541,26 @@ export function App() {
       courseName: "PH 502: Fundamentals of Epidemiologic Methods",
     };
 
+    const sampleFile: StudentSyllabusFile = {
+      id: "sample-ph502",
+      fileName: "Sample_PH502_Syllabus.txt",
+      text: SAMPLE_STUDENT_SYLLABUS,
+    };
+
     setActiveTab("evaluate");
     setInputsCollapsed(false);
     setRefMode("library");
     setSelectedCourseId(sampleRef.id);
     setStudentInfo(sampleStudent);
-    setStudentText(SAMPLE_STUDENT_SYLLABUS);
-    setStudentFile("Sample_PH502_Syllabus.txt");
+    setStudentFiles([sampleFile]);
+    setStudentPastedText("");
     setAutoDetectedHint(false);
 
     const demoResult = compareSyllabiLocal(
       SAMPLE_STUDENT_SYLLABUS,
       sampleRef,
-      threshold
+      isStudentMode ? settings.defaultApproveThreshold : threshold,
+      [sampleFile]
     );
     setEvaluatedRef(sampleRef);
     setResult(demoResult);
@@ -471,6 +571,7 @@ export function App() {
   }
 
   function handleOpenHistoryRecord(rec: EvaluationRecord) {
+    setRoleMode("faculty");
     setStudentInfo(rec.studentInfo);
     setResult(rec.result);
     setActiveRecordId(rec.id);
@@ -500,20 +601,31 @@ export function App() {
     return buildReportBodyHtml(result, studentInfo, evaluatedRef, settings, {
       decision: instructorDecision,
       notes: instructorNotes,
+      roleMode,
     });
-  }, [result, evaluatedRef, studentInfo, settings, instructorDecision, instructorNotes]);
+  }, [
+    result,
+    evaluatedRef,
+    studentInfo,
+    settings,
+    instructorDecision,
+    instructorNotes,
+    roleMode,
+  ]);
 
   const navItems: Array<{
     id: NavTab;
     label: string;
     icon: React.ElementType;
     badge?: number;
-  }> = [
-    { id: "evaluate", label: "Evaluate", icon: Scale },
-    { id: "courses", label: "Courses", icon: BookOpen, badge: courses.length },
-    { id: "history", label: "History", icon: Clock, badge: history.length || undefined },
-    { id: "settings", label: "Settings", icon: SettingsIcon },
-  ];
+  }> = isStudentMode
+    ? [{ id: "evaluate", label: "Self-Check", icon: GraduationCap }]
+    : [
+        { id: "evaluate", label: "Evaluate", icon: Scale },
+        { id: "courses", label: "Courses", icon: BookOpen, badge: courses.length },
+        { id: "history", label: "History", icon: Clock, badge: history.length || undefined },
+        { id: "settings", label: "Settings", icon: SettingsIcon },
+      ];
 
   const ThemeIcon =
     settings.theme === "dark" ? Moon : settings.theme === "light" ? Sun : Monitor;
@@ -523,6 +635,9 @@ export function App() {
       : settings.theme === "light"
       ? "Light"
       : "System";
+
+  const adHocReqCount =
+    adHocParsedRef?.topics.filter((t) => t.required).length ?? 0;
 
   return (
     <>
@@ -538,8 +653,40 @@ export function App() {
                 Course Waiver
               </div>
               <div className="truncate text-[10px] font-medium text-slate-500 dark:text-slate-400">
-                {settings.departmentName || settings.institutionName || "Syllabus Evaluator"}
+                {settings.departmentName ||
+                  settings.institutionName ||
+                  "Syllabus Evaluator"}
               </div>
+            </div>
+          </div>
+
+          {/* Role Mode Switch: Faculty Review vs Student Self-Check */}
+          <div className="border-b border-slate-200/80 p-2.5 dark:border-slate-800">
+            <div className="grid grid-cols-2 rounded-lg bg-slate-200/75 p-0.5 text-[11px] font-semibold dark:bg-slate-800">
+              <button
+                type="button"
+                onClick={() => handleSwitchRole("faculty")}
+                className={`flex items-center justify-center gap-1 rounded-md py-1.5 transition ${
+                  !isStudentMode
+                    ? "bg-white text-indigo-700 shadow-2xs dark:bg-slate-700 dark:text-indigo-300"
+                    : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
+                }`}
+              >
+                <UserCheck className="h-3 w-3" />
+                Faculty
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSwitchRole("student")}
+                className={`flex items-center justify-center gap-1 rounded-md py-1.5 transition ${
+                  isStudentMode
+                    ? "bg-white text-sky-700 shadow-2xs dark:bg-slate-700 dark:text-sky-300"
+                    : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
+                }`}
+              >
+                <GraduationCap className="h-3 w-3" />
+                Student
+              </button>
             </div>
           </div>
 
@@ -577,6 +724,15 @@ export function App() {
                 </button>
               );
             })}
+
+            {isStudentMode && (
+              <div className="mt-3 rounded-xl border border-sky-200/80 bg-sky-50/70 p-2.5 text-[11px] leading-relaxed text-sky-900 dark:border-sky-900/60 dark:bg-sky-950/40 dark:text-sky-200">
+                <div className="font-semibold">Student Self-Check</div>
+                <p className="mt-0.5 opacity-90">
+                  Check how closely your prior course(s) align before submitting an official waiver request.
+                </p>
+              </div>
+            )}
           </nav>
 
           {/* Quick Tour, Theme Switcher & Engine Status Footer */}
@@ -585,6 +741,7 @@ export function App() {
               <button
                 type="button"
                 onClick={() => {
+                  setRoleMode("faculty");
                   setActiveTab("evaluate");
                   setInputsCollapsed(false);
                   setTourOpen(true);
@@ -605,7 +762,7 @@ export function App() {
             </div>
             <button
               type="button"
-              onClick={() => setActiveTab("settings")}
+              onClick={() => !isStudentMode && setActiveTab("settings")}
               className="flex w-full items-center gap-2 rounded-lg bg-white/80 px-2.5 py-2 text-left ring-1 ring-slate-200/70 transition hover:bg-white dark:bg-slate-800/80 dark:ring-slate-700 dark:hover:bg-slate-800"
             >
               <span
@@ -637,7 +794,7 @@ export function App() {
             <div className="flex h-full flex-col lg:flex-row">
               {/* Left Input Panel (collapsible once a report is open) */}
               {(!inputsCollapsed || !result) && (
-                <div className="w-full shrink-0 overflow-y-auto border-b border-slate-200/90 bg-[#f8f9fb] p-4 lg:w-[400px] lg:border-r lg:border-b-0 dark:border-slate-800 dark:bg-slate-900/50">
+                <div className="w-full shrink-0 overflow-y-auto border-b border-slate-200/90 bg-[#f8f9fb] p-4 lg:w-[410px] lg:border-r lg:border-b-0 dark:border-slate-800 dark:bg-slate-900/50">
                   <div className="space-y-4">
                     {/* Step 1: Reference Course */}
                     <div className="space-y-2" data-tour="reference-section">
@@ -688,15 +845,22 @@ export function App() {
                             <div className="mt-2 flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
                               <span>
                                 {selectedLibraryCourse.topics.length} topics &bull;{" "}
-                                {selectedLibraryCourse.learningObjectives.length} objectives
+                                {
+                                  selectedLibraryCourse.topics.filter(
+                                    (t) => t.required
+                                  ).length
+                                }{" "}
+                                required
                               </span>
-                              <button
-                                type="button"
-                                onClick={() => setActiveTab("courses")}
-                                className="font-medium text-indigo-600 hover:underline dark:text-indigo-400"
-                              >
-                                Manage courses
-                              </button>
+                              {!isStudentMode && (
+                                <button
+                                  type="button"
+                                  onClick={() => setActiveTab("courses")}
+                                  className="font-medium text-indigo-600 hover:underline dark:text-indigo-400"
+                                >
+                                  Edit weights / courses
+                                </button>
+                              )}
                             </div>
                           )}
                         </div>
@@ -706,38 +870,57 @@ export function App() {
                             type="text"
                             value={adHocRefName}
                             onChange={(e) => setAdHocRefName(e.target.value)}
-                            placeholder="Your course name (optional, auto-detected)"
+                            placeholder="Target course name (optional, auto-detected)"
                             className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-800 placeholder:text-slate-400 focus:border-indigo-400 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500"
                           />
                           <SyllabusDropzone
                             label="Reference Course Syllabus"
-                            subtitle="Your department's course syllabus"
+                            subtitle="Department syllabus for the course to waive"
                             text={adHocRefText}
                             fileName={adHocRefFile}
-                            onChange={(t, f) => {
-                              setAdHocRefText(t);
-                              setAdHocRefFile(f);
-                            }}
+                            onChange={handleAdHocRefChange}
                             compact
                           />
+                          {!isStudentMode && adHocParsedRef && (
+                            <button
+                              type="button"
+                              onClick={() => setWeightingModalOpen(true)}
+                              className="flex w-full items-center justify-between rounded-xl border border-indigo-200 bg-indigo-50/70 px-3 py-2 text-xs font-semibold text-indigo-800 transition hover:bg-indigo-100/80 dark:border-indigo-800 dark:bg-indigo-950/50 dark:text-indigo-200"
+                            >
+                              <span className="flex items-center gap-1.5">
+                                <SlidersHorizontal className="h-3.5 w-3.5" />
+                                Review &amp; Weight Topics (
+                                {adHocParsedRef.topics.length})
+                              </span>
+                              <span className="text-[10.5px] font-medium opacity-80">
+                                {adHocReqCount > 0
+                                  ? `${adHocReqCount} required`
+                                  : "Set priorities"}
+                              </span>
+                            </button>
+                          )}
                         </div>
                       )}
                     </div>
 
-                    {/* Step 2: Student Details & Syllabus */}
+                    {/* Step 2: Student Details & Multi-Syllabus Dropzone */}
                     <div className="space-y-2" data-tour="student-section">
                       <div className="flex items-center justify-between">
                         <span className="text-[11px] font-bold tracking-wider text-slate-500 uppercase dark:text-slate-400">
-                          2. Student Waiver Request
+                          {isStudentMode
+                            ? "2. Your Prior Coursework"
+                            : "2. Student Waiver Request"}
                         </span>
-                        {(studentText || studentInfo.name || studentInfo.courseName) && (
+                        {(combinedStudentText ||
+                          studentInfo.name ||
+                          studentInfo.courseName) && (
                           <button
                             type="button"
                             onClick={handleNextStudent}
                             className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-slate-500 hover:bg-slate-200/70 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200"
                           >
                             <RotateCcw className="h-3 w-3" />
-                            Next Student
+                            {isStudentMode ? "Clear" : "Next Student"}
                           </button>
                         )}
                       </div>
@@ -748,7 +931,11 @@ export function App() {
                           onChange={(e) =>
                             setStudentInfo({ ...studentInfo, name: e.target.value })
                           }
-                          placeholder="Student Name (e.g., Jane Doe)"
+                          placeholder={
+                            isStudentMode
+                              ? "Your Name (optional)"
+                              : "Student Name (e.g., Jane Doe)"
+                          }
                           className="w-full rounded-lg border border-slate-200 bg-slate-50/50 px-2.5 py-1.5 text-xs focus:border-indigo-400 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-500"
                         />
                         <div className="grid grid-cols-2 gap-2">
@@ -775,7 +962,7 @@ export function App() {
                                 courseName: e.target.value,
                               });
                             }}
-                            placeholder="Prior Course Title"
+                            placeholder="Prior Course Title(s)"
                             className="w-full rounded-lg border border-slate-200 bg-slate-50/50 px-2.5 py-1.5 text-xs focus:border-indigo-400 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-500"
                           />
                         </div>
@@ -786,12 +973,17 @@ export function App() {
                         )}
                       </div>
 
-                      <SyllabusDropzone
-                        label="Student's Prior Syllabus"
-                        subtitle="Upload PDF, DOCX, TXT or paste text"
-                        text={studentText}
-                        fileName={studentFile}
-                        onChange={handleStudentSyllabusChange}
+                      <MultiSyllabusDropzone
+                        label={
+                          isStudentMode
+                            ? "Your Prior Syllabus File(s)"
+                            : "Student's Prior Syllabus File(s)"
+                        }
+                        subtitle="Upload 1 or combine multiple prior courses"
+                        files={studentFiles}
+                        pastedText={studentPastedText}
+                        onChangeFiles={handleStudentFilesChange}
+                        onChangePastedText={setStudentPastedText}
                       />
                     </div>
 
@@ -801,95 +993,104 @@ export function App() {
                       data-tour="engine-section"
                     >
                       <div className="text-[11px] font-bold tracking-wider text-slate-500 uppercase dark:text-slate-400">
-                        3. Comparison Engine &amp; Threshold
+                        {isStudentMode
+                          ? "3. Run Self-Check"
+                          : "3. Comparison Engine & Threshold"}
                       </div>
 
-                      <div className="grid grid-cols-2 gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setMethod("nlp")}
-                          className={`flex flex-col items-start rounded-lg border p-2.5 text-left transition ${
-                            method === "nlp"
-                              ? "border-indigo-500 bg-indigo-50/50 ring-1 ring-indigo-500/20 dark:bg-indigo-950/50"
-                              : "border-slate-200 hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"
-                          }`}
-                        >
-                          <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-slate-100">
-                            <Zap className="h-3.5 w-3.5 text-amber-500" />
-                            Local NLP
-                          </div>
-                          <span className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
-                            Instant • Offline
-                          </span>
-                        </button>
+                      {!isStudentMode && (
+                        <>
+                          <div className="grid grid-cols-2 gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setMethod("nlp")}
+                              className={`flex flex-col items-start rounded-lg border p-2.5 text-left transition ${
+                                method === "nlp"
+                                  ? "border-indigo-500 bg-indigo-50/50 ring-1 ring-indigo-500/20 dark:bg-indigo-950/50"
+                                  : "border-slate-200 hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"
+                              }`}
+                            >
+                              <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-slate-100">
+                                <Zap className="h-3.5 w-3.5 text-amber-500" />
+                                Local NLP
+                              </div>
+                              <span className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
+                                Instant • Offline
+                              </span>
+                            </button>
 
-                        <button
-                          type="button"
-                          disabled={!ollamaStatus.running || !ollamaStatus.hasChat}
-                          onClick={() => setMethod("ollama")}
-                          className={`flex flex-col items-start rounded-lg border p-2.5 text-left transition ${
-                            method === "ollama"
-                              ? "border-indigo-500 bg-indigo-50/50 ring-1 ring-indigo-500/20 dark:bg-indigo-950/50"
-                              : "border-slate-200 hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"
-                          } disabled:cursor-not-allowed disabled:opacity-45`}
-                        >
-                          <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-slate-100">
-                            <Cpu className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
-                            Ollama AI
+                            <button
+                              type="button"
+                              disabled={!ollamaStatus.running || !ollamaStatus.hasChat}
+                              onClick={() => setMethod("ollama")}
+                              className={`flex flex-col items-start rounded-lg border p-2.5 text-left transition ${
+                                method === "ollama"
+                                  ? "border-indigo-500 bg-indigo-50/50 ring-1 ring-indigo-500/20 dark:bg-indigo-950/50"
+                                  : "border-slate-200 hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"
+                              } disabled:cursor-not-allowed disabled:opacity-45`}
+                            >
+                              <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-slate-100">
+                                <Cpu className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+                                Ollama AI
+                              </div>
+                              <span className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
+                                {ollamaStatus.running && ollamaStatus.hasChat
+                                  ? "Semantic • Deep"
+                                  : "Not running"}
+                              </span>
+                            </button>
                           </div>
-                          <span className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
-                            {ollamaStatus.running && ollamaStatus.hasChat
-                              ? "Semantic • Deep"
-                              : "Not running"}
-                          </span>
-                        </button>
-                      </div>
 
-                      {method === "ollama" && ollamaStatus.installedChat.length > 0 && (
-                        <div>
-                          <label className="mb-1 block text-[11px] font-medium text-slate-600 dark:text-slate-400">
-                            Ollama Chat Model
-                          </label>
-                          <select
-                            value={chatModel}
-                            onChange={(e) => setChatModel(e.target.value)}
-                            className="w-full rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 py-1.5 text-xs text-slate-800 focus:border-indigo-400 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
-                          >
-                            {ollamaStatus.installedChat.map((m) => (
-                              <option key={m} value={m}>
-                                {m}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
+                          {method === "ollama" &&
+                            ollamaStatus.installedChat.length > 0 && (
+                              <div>
+                                <label className="mb-1 block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                                  Ollama Chat Model
+                                </label>
+                                <select
+                                  value={chatModel}
+                                  onChange={(e) => setChatModel(e.target.value)}
+                                  className="w-full rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 py-1.5 text-xs text-slate-800 focus:border-indigo-400 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                                >
+                                  {ollamaStatus.installedChat.map((m) => (
+                                    <option key={m} value={m}>
+                                      {m}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                            )}
+
+                          <div>
+                            <div className="mb-1 flex items-center justify-between text-[11px]">
+                              <span className="font-medium text-slate-600 dark:text-slate-400">
+                                Approval Threshold
+                              </span>
+                              <span className="font-bold text-indigo-700 dark:text-indigo-400">
+                                {threshold}%
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={50}
+                              max={95}
+                              step={5}
+                              value={threshold}
+                              onChange={(e) =>
+                                setThreshold(parseInt(e.target.value, 10))
+                              }
+                              className="w-full accent-indigo-600"
+                            />
+                            <div className="flex justify-between text-[10px] text-slate-400 dark:text-slate-500">
+                              <span>Deny &lt;{Math.max(0, threshold - 15)}%</span>
+                              <span>
+                                Review {Math.max(0, threshold - 15)}–{threshold - 1}%
+                              </span>
+                              <span>Approve &ge;{threshold}%</span>
+                            </div>
+                          </div>
+                        </>
                       )}
-
-                      <div>
-                        <div className="mb-1 flex items-center justify-between text-[11px]">
-                          <span className="font-medium text-slate-600 dark:text-slate-400">
-                            Approval Threshold
-                          </span>
-                          <span className="font-bold text-indigo-700 dark:text-indigo-400">
-                            {threshold}%
-                          </span>
-                        </div>
-                        <input
-                          type="range"
-                          min={50}
-                          max={95}
-                          step={5}
-                          value={threshold}
-                          onChange={(e) => setThreshold(parseInt(e.target.value, 10))}
-                          className="w-full accent-indigo-600"
-                        />
-                        <div className="flex justify-between text-[10px] text-slate-400 dark:text-slate-500">
-                          <span>Deny &lt;{Math.max(0, threshold - 15)}%</span>
-                          <span>
-                            Review {Math.max(0, threshold - 15)}–{threshold - 1}%
-                          </span>
-                          <span>Approve &ge;{threshold}%</span>
-                        </div>
-                      </div>
 
                       <button
                         type="button"
@@ -905,7 +1106,9 @@ export function App() {
                         ) : (
                           <>
                             <Sparkles className="h-4 w-4" />
-                            Compare Syllabi
+                            {isStudentMode
+                              ? "Check My Eligibility Estimate"
+                              : "Compare Syllabi"}
                           </>
                         )}
                       </button>
@@ -936,6 +1139,7 @@ export function App() {
                       studentInfo={studentInfo}
                       reference={evaluatedRef}
                       settings={settings}
+                      roleMode={roleMode}
                       instructorDecision={instructorDecision}
                       instructorNotes={instructorNotes}
                       onChangeDecision={handleChangeDecision}
@@ -951,28 +1155,51 @@ export function App() {
                 ) : (
                   <div className="mx-auto flex h-full max-w-xl flex-col items-center justify-center text-center">
                     <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-indigo-50 text-indigo-600 ring-1 ring-indigo-100 dark:bg-indigo-950/60 dark:text-indigo-400 dark:ring-indigo-900">
-                      <FileDiff className="h-7 w-7" />
+                      {isStudentMode ? (
+                        <GraduationCap className="h-7 w-7" />
+                      ) : (
+                        <FileDiff className="h-7 w-7" />
+                      )}
                     </div>
                     <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                      Compare Course Syllabi in Seconds
+                      {isStudentMode
+                        ? "Check Course Waiver Fit Before You Apply"
+                        : "Compare Course Syllabi in Seconds"}
                     </h2>
                     <p className="mt-2 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                      Choose a saved reference course (or upload any reference syllabus PDF/DOCX),
-                      drop in the student&apos;s prior syllabus, and click{" "}
-                      <strong className="text-slate-700 dark:text-slate-200">
-                        Compare Syllabi
-                      </strong>{" "}
-                      to generate an advisory waiver match report.
+                      {isStudentMode ? (
+                        <>
+                          Select the course you want to waive, drop one or more of
+                          your prior course syllabi, and click{" "}
+                          <strong className="text-slate-700 dark:text-slate-200">
+                            Check My Eligibility Estimate
+                          </strong>{" "}
+                          to see which topics overlap and which gaps to address before
+                          submitting your request.
+                        </>
+                      ) : (
+                        <>
+                          Choose a saved reference course (or upload any reference
+                          syllabus to configure topic weights &amp; required
+                          competencies), drop one or more student syllabi, and click{" "}
+                          <strong className="text-slate-700 dark:text-slate-200">
+                            Compare Syllabi
+                          </strong>
+                          .
+                        </>
+                      )}
                     </p>
                     <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setTourOpen(true)}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 shadow-2xs transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-                      >
-                        <Compass className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
-                        Take Quick Tour
-                      </button>
+                      {!isStudentMode && (
+                        <button
+                          type="button"
+                          onClick={() => setTourOpen(true)}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 shadow-2xs transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                        >
+                          <Compass className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+                          Take Quick Tour
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={handleLoadSampleDemo}
@@ -986,10 +1213,10 @@ export function App() {
                       <div className="rounded-xl border border-slate-200/80 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900">
                         <ClipboardList className="mb-1.5 h-4 w-4 text-indigo-500" />
                         <div className="text-xs font-semibold text-slate-800 dark:text-slate-100">
-                          Topic &amp; Objective Audit
+                          Weighted &amp; Required Topics
                         </div>
                         <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                          Scores covered, partial, and missing topics with clickable syllabus evidence excerpts.
+                          Flag non-negotiable competencies and combine 2+ prior syllabi against 1 course.
                         </p>
                       </div>
                       <div className="rounded-xl border border-slate-200/80 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900">
@@ -998,16 +1225,20 @@ export function App() {
                           Strictly Local &amp; Private
                         </div>
                         <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                          Works offline via Local NLP or connects to your local/campus Ollama. Zero cloud APIs.
+                          Runs 100% locally in your browser or desktop app. Zero cloud uploads.
                         </p>
                       </div>
                       <div className="rounded-xl border border-slate-200/80 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900">
                         <CheckCircle2 className="mb-1.5 h-4 w-4 text-amber-500" />
                         <div className="text-xs font-semibold text-slate-800 dark:text-slate-100">
-                          Reports &amp; Decision Emails
+                          {isStudentMode
+                            ? "Prepare Stronger Requests"
+                            : "Reports & Decision Emails"}
                         </div>
                         <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                          Record faculty notes, copy a student email draft, and export signed HTML or PDF reports.
+                          {isStudentMode
+                            ? "Spot missing topics early and export an unofficial pre-check summary."
+                            : "Record faculty notes, copy a student email draft, and export signed HTML/PDF reports."}
                         </p>
                       </div>
                     </div>
@@ -1015,12 +1246,12 @@ export function App() {
                 )}
               </div>
 
-              {/* Collapsible Ollama Q&A Chat Drawer */}
-              {result && evaluatedRef && (
+              {/* Collapsible Ollama Q&A Chat Drawer (Faculty Mode only) */}
+              {!isStudentMode && result && evaluatedRef && (
                 <ChatDrawer
                   result={result}
                   reference={evaluatedRef}
-                  studentText={studentText}
+                  studentText={combinedStudentText}
                   ollamaStatus={ollamaStatus}
                   ollamaHost={settings.ollamaHost}
                   chatModel={chatModel}
@@ -1029,7 +1260,7 @@ export function App() {
             </div>
           )}
 
-          {activeTab === "courses" && (
+          {activeTab === "courses" && !isStudentMode && (
             <div className="h-full overflow-y-auto p-6">
               <CourseLibraryView
                 courses={courses}
@@ -1044,7 +1275,7 @@ export function App() {
             </div>
           )}
 
-          {activeTab === "history" && (
+          {activeTab === "history" && !isStudentMode && (
             <div className="h-full overflow-y-auto p-6">
               <HistoryView
                 history={history}
@@ -1062,7 +1293,7 @@ export function App() {
             </div>
           )}
 
-          {activeTab === "settings" && (
+          {activeTab === "settings" && !isStudentMode && (
             <div className="h-full overflow-y-auto p-6">
               <SettingsView
                 settings={settings}
@@ -1079,6 +1310,33 @@ export function App() {
           <div className="fixed bottom-5 left-1/2 z-50 -translate-x-1/2 rounded-full bg-slate-900 px-4 py-2 text-xs font-medium text-white shadow-lg dark:bg-slate-100 dark:text-slate-900">
             {toast}
           </div>
+        )}
+
+        {/* Guided Topic Weighting Modal for newly uploaded ad-hoc reference syllabi */}
+        {adHocParsedRef && (
+          <TopicWeightingModal
+            open={weightingModalOpen}
+            course={adHocParsedRef}
+            onClose={() => setWeightingModalOpen(false)}
+            onApply={(updated) => {
+              setAdHocParsedRef(updated);
+              setAdHocRefName(updated.courseName);
+              setWeightingModalOpen(false);
+              showToast(
+                `Applied weights (${updated.topics.length} topics, ${
+                  updated.topics.filter((t) => t.required).length
+                } required).`
+              );
+            }}
+            onSaveToLibrary={(savedCourse) => {
+              const updatedList = [...courses, savedCourse];
+              handleUpdateCourses(updatedList);
+              setSelectedCourseId(savedCourse.id);
+              setRefMode("library");
+              setWeightingModalOpen(false);
+              showToast(`Saved "${savedCourse.courseName}" to Course Library.`);
+            }}
+          />
         )}
 
         {/* Interactive First-Run Walkthrough Tour */}

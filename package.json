@@ -1,7 +1,7 @@
 {
   "name": "course-waiver-evaluator",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.1.0",
   "type": "module",
   "description": "Lightweight desktop and web app for evaluating academic course waiver requests by comparing syllabi locally.",
   "scripts": {

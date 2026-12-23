@@ -8,6 +8,8 @@ export const DEFAULT_EPI501_COURSE: ReferenceCourse = {
   credits: 3,
   textbook:
     "Aschengrau & Seage, Essentials of Epidemiology in Public Health, 4th ed.",
+  rubricVersion: "1.0 (Example)",
+  rubricApprovedBy: "EPI 501 Example Rubric",
   isBuiltIn: true,
   updatedAt: "2026-01-01T00:00:00.000Z",
   topics: [
@@ -34,6 +36,7 @@ export const DEFAULT_EPI501_COURSE: ReferenceCourse = {
       topic: "Measures of Disease Frequency",
       category: "Measures",
       weight: 1.0,
+      required: true,
       keywords: [
         "incidence",
         "prevalence",
@@ -61,6 +64,7 @@ export const DEFAULT_EPI501_COURSE: ReferenceCourse = {
       topic: "Measures of Comparison",
       category: "Measures",
       weight: 1.0,
+      required: true,
       keywords: [
         "risk ratio",
         "relative risk",
@@ -151,6 +155,7 @@ export const DEFAULT_EPI501_COURSE: ReferenceCourse = {
       topic: "Cohort Studies",
       category: "Study Designs",
       weight: 1.0,
+      required: true,
       keywords: [
         "cohort study",
         "cohort",
@@ -173,6 +178,7 @@ export const DEFAULT_EPI501_COURSE: ReferenceCourse = {
       topic: "Case-Control Studies",
       category: "Study Designs",
       weight: 1.0,
+      required: true,
       keywords: [
         "case-control",
         "cases",
@@ -193,6 +199,7 @@ export const DEFAULT_EPI501_COURSE: ReferenceCourse = {
       topic: "Bias",
       category: "Validity",
       weight: 1.0,
+      required: true,
       keywords: [
         "bias",
         "selection bias",
@@ -220,6 +227,7 @@ export const DEFAULT_EPI501_COURSE: ReferenceCourse = {
       topic: "Confounding",
       category: "Validity",
       weight: 1.0,
+      required: true,
       keywords: [
         "confounding",
         "confounder",

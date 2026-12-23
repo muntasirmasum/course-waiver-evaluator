@@ -3,19 +3,26 @@ import {
   BookOpen,
   Download,
   Edit3,
+  FolderDown,
   Loader2,
   Plus,
   RotateCcw,
+  ShieldCheck,
   Sparkles,
   Trash2,
   Upload,
   X,
 } from "lucide-react";
-import type { OllamaStatus, ReferenceCourse, TopicItem } from "../types";
-import { parseSyllabusToReference } from "../lib/nlpEngine";
+import type { OllamaStatus, ReferenceCourse } from "../types";
+import {
+  parseSyllabusToReference,
+  priorityLabel,
+  weightToPriority,
+} from "../lib/nlpEngine";
 import { extractReferenceCourseWithOllama, pickDefaultChatModel } from "../lib/ollamaEngine";
 import { DEFAULT_EPI501_COURSE } from "../data/defaultCourses";
 import { SyllabusDropzone } from "./SyllabusDropzone";
+import { TopicWeightingEditor } from "./TopicWeightingModal";
 
 interface CourseLibraryViewProps {
   courses: ReferenceCourse[];
@@ -156,6 +163,20 @@ export const CourseLibraryView: React.FC<CourseLibraryViewProps> = ({
     setSelectedId(DEFAULT_EPI501_COURSE.id);
   }
 
+  function handleExportAllJson() {
+    const blob = new Blob([JSON.stringify(courses, null, 2)], {
+      type: "application/json",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `department_course_repository_${new Date()
+      .toISOString()
+      .slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
   function handleExportJson(course: ReferenceCourse) {
     const blob = new Blob([JSON.stringify(course, null, 2)], {
       type: "application/json",
@@ -190,14 +211,6 @@ export const CourseLibraryView: React.FC<CourseLibraryViewProps> = ({
     }
   }
 
-  function updateTopic(idx: number, patch: Partial<TopicItem>) {
-    if (!editing) return;
-    setEditing({
-      ...editing,
-      topics: editing.topics.map((t, i) => (i === idx ? { ...t, ...patch } : t)),
-    });
-  }
-
   return (
     <div className="mx-auto max-w-6xl space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -229,6 +242,17 @@ export const CourseLibraryView: React.FC<CourseLibraryViewProps> = ({
             <Upload className="h-3.5 w-3.5" />
             Import JSON
           </button>
+          {courses.length > 0 && (
+            <button
+              type="button"
+              onClick={handleExportAllJson}
+              title="Export all saved courses as one shareable departmental repository file"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+            >
+              <FolderDown className="h-3.5 w-3.5" />
+              Export Repository
+            </button>
+          )}
           {!courses.some((c) => c.id === DEFAULT_EPI501_COURSE.id) && (
             <button
               type="button"
@@ -382,77 +406,42 @@ export const CourseLibraryView: React.FC<CourseLibraryViewProps> = ({
                 className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs focus:border-indigo-400 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
               />
             </div>
+            <div className="sm:col-span-2">
+              <label className="mb-1 block text-[11px] font-semibold text-slate-600 uppercase dark:text-slate-400">
+                Rubric Version / Multi-Section Standard
+              </label>
+              <input
+                type="text"
+                value={editing.rubricVersion ?? ""}
+                onChange={(e) =>
+                  setEditing({ ...editing, rubricVersion: e.target.value })
+                }
+                placeholder="e.g., Fall 2026 Dept Standard (All Sections)"
+                className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs focus:border-indigo-400 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="mb-1 block text-[11px] font-semibold text-slate-600 uppercase dark:text-slate-400">
+                Approved / Maintained By
+              </label>
+              <input
+                type="text"
+                value={editing.rubricApprovedBy ?? ""}
+                onChange={(e) =>
+                  setEditing({ ...editing, rubricApprovedBy: e.target.value })
+                }
+                placeholder="e.g., Curriculum Committee / Course Lead"
+                className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs focus:border-indigo-400 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+              />
+            </div>
           </div>
 
-          {/* Topics Editor */}
-          <div>
-            <div className="mb-2 flex items-center justify-between">
-              <label className="text-xs font-semibold text-slate-800 uppercase dark:text-slate-200">
-                Core Topics &amp; Matching Keywords ({editing.topics.length})
-              </label>
-              <button
-                type="button"
-                onClick={() =>
-                  setEditing({
-                    ...editing,
-                    topics: [
-                      ...editing.topics,
-                      { topic: "", category: "Core", weight: 1.0, keywords: [] },
-                    ],
-                  })
-                }
-                className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-indigo-600 hover:bg-indigo-50 dark:text-indigo-400 dark:hover:bg-indigo-950/60"
-              >
-                <Plus className="h-3.5 w-3.5" /> Add Topic
-              </button>
-            </div>
-            <div className="max-h-64 space-y-2 overflow-y-auto pr-1">
-              {editing.topics.map((t, idx) => (
-                <div
-                  key={idx}
-                  className="grid grid-cols-12 items-start gap-2 rounded-lg border border-slate-200/80 bg-slate-50/50 p-2 dark:border-slate-700 dark:bg-slate-800/60"
-                >
-                  <input
-                    type="text"
-                    value={t.topic}
-                    onChange={(e) => updateTopic(idx, { topic: e.target.value })}
-                    placeholder="Topic name"
-                    className="col-span-4 rounded border border-slate-200 bg-white px-2 py-1 text-xs focus:border-indigo-400 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
-                  />
-                  <input
-                    type="text"
-                    value={t.keywords.join(", ")}
-                    onChange={(e) =>
-                      updateTopic(idx, {
-                        keywords: e.target.value.split(",").map((k) => k.trim()),
-                      })
-                    }
-                    placeholder="Comma-separated keywords / synonyms"
-                    className="col-span-5 rounded border border-slate-200 bg-white px-2 py-1 text-xs focus:border-indigo-400 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
-                  />
-                  <input
-                    type="text"
-                    value={t.category}
-                    onChange={(e) => updateTopic(idx, { category: e.target.value })}
-                    placeholder="Category"
-                    className="col-span-2 rounded border border-slate-200 bg-white px-2 py-1 text-xs focus:border-indigo-400 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
-                  />
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setEditing({
-                        ...editing,
-                        topics: editing.topics.filter((_, i) => i !== idx),
-                      })
-                    }
-                    className="col-span-1 flex h-7 items-center justify-center rounded text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/50"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              ))}
-            </div>
-          </div>
+          {/* Guided Topic Weighting & Required Competency Editor */}
+          <TopicWeightingEditor
+            topics={editing.topics}
+            onChange={(nextTopics) => setEditing({ ...editing, topics: nextTopics })}
+            showGuideDefault
+          />
 
           {/* Learning Objectives Editor */}
           <div>
@@ -579,15 +568,21 @@ export const CourseLibraryView: React.FC<CourseLibraryViewProps> = ({
                         <tr>
                           <th className="px-3 py-2">Topic</th>
                           <th className="px-3 py-2">Category</th>
-                          <th className="px-3 py-2 text-right">Weight</th>
+                          <th className="px-3 py-2 text-right">Priority</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                         {selected.topics.map((t, i) => (
                           <tr key={i}>
                             <td className="px-3 py-2">
-                              <div className="font-medium text-slate-800 dark:text-slate-100">
-                                {t.topic}
+                              <div className="flex flex-wrap items-center gap-1.5 font-medium text-slate-800 dark:text-slate-100">
+                                <span>{t.topic}</span>
+                                {t.required && (
+                                  <span className="inline-flex items-center gap-0.5 rounded bg-amber-100 px-1.5 py-0.5 text-[9.5px] font-bold text-amber-800 uppercase dark:bg-amber-950/70 dark:text-amber-300">
+                                    <ShieldCheck className="h-2.5 w-2.5" />
+                                    Required
+                                  </span>
+                                )}
                               </div>
                               <div className="mt-0.5 text-[11px] text-slate-400 dark:text-slate-500">
                                 {t.keywords.slice(0, 7).join(", ")}
@@ -597,8 +592,8 @@ export const CourseLibraryView: React.FC<CourseLibraryViewProps> = ({
                             <td className="px-3 py-2 text-slate-500 dark:text-slate-400">
                               {t.category}
                             </td>
-                            <td className="px-3 py-2 text-right font-mono text-slate-600 dark:text-slate-300">
-                              {t.weight.toFixed(1)}
+                            <td className="px-3 py-2 text-right text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                              {priorityLabel(weightToPriority(t.weight))}
                             </td>
                           </tr>
                         ))}

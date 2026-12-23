@@ -1,13 +1,16 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_EPI501_COURSE } from "../data/defaultCourses";
 import {
+  combineStudentSyllabi,
   compareSyllabiLocal,
   extractStudentMetadata,
   findEvidenceSnippets,
   jaroWinklerDistance,
   parseSyllabusToReference,
+  priorityToWeight,
   scoreToRecommendation,
   stemWord,
+  weightToPriority,
 } from "./nlpEngine";
 import {
   buildDecisionEmailDraft,
@@ -206,5 +209,82 @@ Week 11: Confounding and Mantel-Haenszel stratified analysis.`;
     expect(email.body).toContain("Dear Sam Lee");
     expect(email.body).toContain("Please consider enrolling in Fall.");
     expect(email.body).toContain("Dr. Smith");
+  });
+
+  it("holds recommendation at Needs Review when a required competency is missing", () => {
+    const refWithRequired = {
+      ...DEFAULT_EPI501_COURSE,
+      topics: DEFAULT_EPI501_COURSE.topics.map((t) =>
+        t.topic === "Public Health Screening" ? { ...t, required: true } : t
+      ),
+    };
+
+    // Covers almost everything in EPI 501 EXCEPT Public Health Screening
+    const syllabusMissingScreening = `
+      PH 500: Epidemiology Core
+      History of epidemiology, John Snow, cholera, public health surveillance, natural history of disease.
+      Measures of disease frequency: incidence rate, cumulative incidence, prevalence proportion, person-time, mortality rate, direct standardization.
+      Measures of comparison: relative risk, risk ratio, odds ratio, rate ratio, attributable risk, risk difference, population attributable risk, number needed to treat.
+      Descriptive epidemiology: person, place, time, epidemic curve, outbreak, endemic, pandemic.
+      Cross-sectional survey, ecologic study, ecological fallacy.
+      Randomized controlled trial (RCT), clinical trial, blinding, randomization, placebo, intention to treat.
+      Prospective cohort study, retrospective cohort, follow-up, person-years, loss to follow-up.
+      Case-control study, cases, controls, matching, nested case-control.
+      Selection bias, information bias, recall bias, misclassification, healthy worker effect, internal validity.
+      Confounding, confounder, stratification, Mantel-Haenszel adjustment, DAG, directed acyclic graph.
+      Random error, precision, confidence interval, p-value, sample size, power.
+      Hypothesis testing, null hypothesis, chi-square, t-test.
+      Effect measure modification, interaction, stratified analysis, subgroup analysis.
+      Causation, causal inference, Bradford Hill criteria, dose-response, temporal relationship, causal pie.
+    `;
+
+    const res = compareSyllabiLocal(syllabusMissingScreening, refWithRequired, 75);
+    expect(res.missingRequiredTopics).toContain("Public Health Screening");
+    expect(res.recommendation).toBe("Needs Review");
+  });
+
+  it("combines multiple student syllabi and attributes evidence snippets by filename", () => {
+    const files = [
+      {
+        id: "f1",
+        fileName: "EPI_301_Design.pdf",
+        text: "Covers cohort study, prospective follow-up, case-control study, matching, odds ratio, selection bias, and recall bias.",
+      },
+      {
+        id: "f2",
+        fileName: "STAT_405_Methods.pdf",
+        text: "Covers confounding, Mantel-Haenszel stratification, DAGs, confidence intervals, p-value, chi-square, and public health screening sensitivity specificity PPV NPV.",
+      },
+    ];
+    const combined = combineStudentSyllabi(files);
+    expect(combined).toContain("EPI_301_Design.pdf");
+    expect(combined).toContain("STAT_405_Methods.pdf");
+
+    const res = compareSyllabiLocal(combined, DEFAULT_EPI501_COURSE, 75, files);
+    expect(res.studentFileCount).toBe(2);
+    const screeningRow = res.topicSummary.find(
+      (r) => r.topic === "Public Health Screening"
+    );
+    expect(screeningRow?.evidenceSnippets?.[0]).toContain("[STAT_405_Methods.pdf]");
+
+    expect(priorityToWeight("core")).toBe(1.0);
+    expect(weightToPriority(0.7)).toBe("standard");
+  });
+
+  it("renders Student Self-Check HTML without a faculty signature line", () => {
+    const res = compareSyllabiLocal(
+      "Epidemiology incidence prevalence cohort case-control bias confounding",
+      DEFAULT_EPI501_COURSE,
+      75
+    );
+    const html = generateStandaloneReportHtml(
+      res,
+      { name: "Taylor", institution: "College X", courseName: "PUBH 301" },
+      DEFAULT_EPI501_COURSE,
+      DEFAULT_SETTINGS,
+      { decision: "Pending", notes: "", roleMode: "student" }
+    );
+    expect(html).toContain("UNOFFICIAL SELF-CHECK");
+    expect(html).not.toContain("Faculty Signature");
   });
 });

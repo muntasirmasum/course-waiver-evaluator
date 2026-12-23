@@ -12,9 +12,13 @@ Every fall and spring, faculty receive waiver requests from students asking to s
 
 ## Key Features
 
-- **Compare Any Two Syllabi (or Build a Course Library):**
-  - **Upload Syllabus Mode:** Drag and drop any two syllabi (`.pdf`, `.docx`, `.txt`, or pasted text) for instant comparison with zero prior setup.
-  - **Saved Course Library:** Save reusable rubrics for courses you evaluate every semester (auto-extracted from your syllabus PDF/DOCX or edited manually), pre-loaded with an example course (`EPI 501`), and **Import / Export JSON** rubrics to share across your department.
+- **Compare Single or Multiple Syllabi:**
+  - **Multiple Student Syllabi Combined:** Drop 1 or combine 2+ prior student syllabi (`.pdf`, `.docx`, `.txt`) against a single target course; matched evidence excerpts automatically tag which uploaded file covered each topic.
+  - **Guided Topic Weighting & Required Competencies:** Uploading a new reference syllabus launches a **Guided Rubric Setup** wizard with clear `Low / Standard / Core` priority tiers, live `% share` indicators, and a **Required Competency** gate (if a non-negotiable CEPH or concentration competency is missing, the verdict is held at *Needs Review* even above 75%).
+  - **Shared Departmental Course Repository:** Save reusable rubrics with version & section metadata and export/import an entire department course repository as a single JSON file so multiple sections stay consistent.
+- **Faculty Review & Student Self-Check Modes:**
+  - **Faculty Review Mode (Default):** Full evaluation dashboard (overlap vs. non-overlap bar, circular match gauge, clickable evidence snippets), Faculty Decision & Notes, One-Click Student Email Draft, History, and signed HTML/PDF reports.
+  - **Student Self-Check Mode:** Students can check how closely their prior coursework aligns *before* submitting a formal request (link directly via [`?mode=student`](https://muntasirmasum.github.io/course-waiver-evaluator/?mode=student)). Locks departmental thresholds and exports an unmistakable *"Unofficial Self-Check"* summary with no faculty signature line.
 - **Strictly Local & FERPA-Friendly:**
   - **Local NLP (Always Offline, Zero Setup):** Keyword, phrase, and Jaro-Winkler fuzzy topic matching plus stemmed IDF-weighted learning objective alignment.
   - **Optional Ollama AI (Local or Campus Server):** Connect to [Ollama](https://ollama.com) on your own computer (`http://localhost:11434`) or an on-premise campus server for semantic embeddings, weekly schedule / textbook / assessment rigor analysis, and a follow-up Q&A chat drawer.

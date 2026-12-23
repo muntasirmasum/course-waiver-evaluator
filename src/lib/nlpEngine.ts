@@ -5,10 +5,54 @@ import type {
   ObjectiveCoverageRow,
   Recommendation,
   ReferenceCourse,
+  StudentSyllabusFile,
   TopicCoverageRow,
   TopicItem,
+  TopicPriority,
   WeeklyScheduleItem,
 } from "../types";
+
+// --- Human-Readable Topic Weighting Tiers -----------------------------------
+
+export function priorityToWeight(priority: TopicPriority): number {
+  switch (priority) {
+    case "core":
+      return 1.0;
+    case "standard":
+      return 0.7;
+    case "supporting":
+      return 0.4;
+  }
+}
+
+export function weightToPriority(weight: number): TopicPriority {
+  if (weight >= 0.85) return "core";
+  if (weight >= 0.55) return "standard";
+  return "supporting";
+}
+
+export function priorityLabel(priority: TopicPriority): string {
+  switch (priority) {
+    case "core":
+      return "Core (High)";
+    case "standard":
+      return "Standard";
+    case "supporting":
+      return "Supporting (Low)";
+  }
+}
+
+/** Combine 1 or more student syllabus files into a single text for evaluation */
+export function combineStudentSyllabi(files: StudentSyllabusFile[]): string {
+  if (files.length === 0) return "";
+  if (files.length === 1) return files[0].text;
+  return files
+    .map(
+      (f, idx) =>
+        `=== Student Syllabus ${idx + 1}: ${f.fileName} ===\n${f.text.trim()}`
+    )
+    .join("\n\n");
+}
 
 // --- English Stopwords & Lightweight Porter Stemmer -------------------------
 
@@ -198,21 +242,23 @@ function keywordPresent(kw: string, textLc: string, tokensLc: string[]): boolean
 
 /**
  * Extract up to `maxSnippets` short readable excerpts from `studentText`
- * showing where matched topic keywords appear so faculty can verify matches.
+ * (or across multiple uploaded student syllabus files, tagging which file matched).
  */
 export function findEvidenceSnippets(
   studentText: string,
   keywords: string[],
-  maxSnippets = 2
+  maxSnippets = 2,
+  studentFiles?: StudentSyllabusFile[]
 ): string[] {
-  if (!studentText || keywords.length === 0) return [];
-  const normalized = studentText.replace(/\r\n/g, "\n");
-  const lines = normalized
-    .split("\n")
-    .map((l) => l.trim())
-    .filter((l) => l.length >= 8);
+  if ((!studentText && (!studentFiles || studentFiles.length === 0)) || keywords.length === 0) {
+    return [];
+  }
 
-  // Prefer longer, more specific keywords first for higher-signal excerpts
+  const sources: Array<{ label: string | null; text: string }> =
+    studentFiles && studentFiles.length > 1
+      ? studentFiles.map((f) => ({ label: f.fileName, text: f.text }))
+      : [{ label: null, text: studentText }];
+
   const ordered = [...keywords].sort((a, b) => b.length - a.length);
   const snippets: string[] = [];
   const seen = new Set<string>();
@@ -222,29 +268,41 @@ export function findEvidenceSnippets(
     const kwLc = kw.toLowerCase().trim();
     if (!kwLc) continue;
 
-    for (const line of lines) {
-      const lineLc = line.toLowerCase();
-      const idx =
-        kwLc.length < 5
-          ? lineLc.search(new RegExp(`\\b${escapeRegex(kwLc)}\\b`))
-          : lineLc.indexOf(kwLc);
-      if (idx === -1) continue;
+    let foundForKw = false;
+    for (const src of sources) {
+      if (foundForKw || snippets.length >= maxSnippets) break;
+      const lines = src.text
+        .replace(/\r\n/g, "\n")
+        .split("\n")
+        .map((l) => l.trim())
+        .filter((l) => l.length >= 8 && !l.startsWith("=== Student Syllabus"));
 
-      let excerpt = line;
-      if (excerpt.length > 165) {
-        const start = Math.max(0, idx - 55);
-        const end = Math.min(excerpt.length, idx + kwLc.length + 95);
-        excerpt =
-          (start > 0 ? "…" : "") +
-          excerpt.slice(start, end).trim() +
-          (end < excerpt.length ? "…" : "");
-      }
+      for (const line of lines) {
+        const lineLc = line.toLowerCase();
+        const idx =
+          kwLc.length < 5
+            ? lineLc.search(new RegExp(`\\b${escapeRegex(kwLc)}\\b`))
+            : lineLc.indexOf(kwLc);
+        if (idx === -1) continue;
 
-      const key = excerpt.toLowerCase().slice(0, 60);
-      if (!seen.has(key)) {
-        seen.add(key);
-        snippets.push(excerpt);
-        break;
+        let excerpt = line;
+        if (excerpt.length > 160) {
+          const start = Math.max(0, idx - 50);
+          const end = Math.min(excerpt.length, idx + kwLc.length + 90);
+          excerpt =
+            (start > 0 ? "…" : "") +
+            excerpt.slice(start, end).trim() +
+            (end < excerpt.length ? "…" : "");
+        }
+
+        const tagged = src.label ? `[${src.label}] ${excerpt}` : excerpt;
+        const key = tagged.toLowerCase().slice(0, 70);
+        if (!seen.has(key)) {
+          seen.add(key);
+          snippets.push(tagged);
+          foundForKw = true;
+          break;
+        }
       }
     }
   }
@@ -672,7 +730,8 @@ export function parseSyllabusToReference(
 export function compareSyllabiLocal(
   studentText: string,
   reference: ReferenceCourse,
-  threshold = 75
+  threshold = 75,
+  studentFiles?: StudentSyllabusFile[]
 ): ComparisonResult {
   if (!studentText || !studentText.trim()) {
     throw new Error("Student syllabus text is empty.");
@@ -696,8 +755,6 @@ export function compareSyllabiLocal(
       }
     }
     const frac = kws.length > 0 ? matchedKeywords.length / kws.length : 0;
-    // Matches R Shiny utils_nlp.R: ~35% of expanded synonym list = full credit
-    // For shorter auto-parsed keyword lists (<= 4 keywords), require 50% for full credit
     const saturation = kws.length <= 4 ? 0.5 : 0.35;
     const credit = Math.min(1, frac / saturation);
     const status = statusFromScore(credit, 1, 0.3);
@@ -708,13 +765,15 @@ export function compareSyllabiLocal(
     const evidenceSnippets = findEvidenceSnippets(
       studentText,
       matchedKeywords.length > 0 ? matchedKeywords : [t.topic],
-      2
+      2,
+      studentFiles
     );
 
     topicSummary.push({
       topic: t.topic,
       category: t.category,
       weight: t.weight,
+      required: Boolean(t.required),
       matchPct: Math.round(credit * 100),
       status,
       matchedKeywords,
@@ -766,7 +825,15 @@ export function compareSyllabiLocal(
   }
 
   const overallScore = Math.round(0.6 * topicScore + 0.4 * objectiveScore);
-  const recommendation = scoreToRecommendation(overallScore, threshold);
+  const missingRequiredTopics = topicSummary
+    .filter((r) => r.required && r.status === "Missing")
+    .map((r) => r.topic);
+
+  // Competency Gate: never auto-Approve if a Required competency is Missing
+  let recommendation = scoreToRecommendation(overallScore, threshold);
+  if (missingRequiredTopics.length > 0 && recommendation === "Approve") {
+    recommendation = "Needs Review";
+  }
 
   const strengths = topicSummary
     .filter((r) => r.status === "Covered")
@@ -774,6 +841,8 @@ export function compareSyllabiLocal(
   const gaps = topicSummary
     .filter((r) => r.status === "Missing")
     .map((r) => r.topic);
+
+  const fileNames = studentFiles?.map((f) => f.fileName).filter(Boolean);
 
   return {
     method: reference.isAdHoc
@@ -790,6 +859,9 @@ export function compareSyllabiLocal(
     objSummary,
     strengths,
     gaps,
+    missingRequiredTopics,
+    studentFileCount: fileNames?.length ?? 1,
+    studentFileNames: fileNames,
     aiSummary: null,
     scheduleComparison: null,
     textbookComparison: null,
