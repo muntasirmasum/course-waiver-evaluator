@@ -43,7 +43,9 @@
 
 @media print {
   html,
-  body {
+  body,
+  #root {
+    height: auto !important;
     overflow: visible !important;
     background: #ffffff !important;
     color: #1e293b !important;

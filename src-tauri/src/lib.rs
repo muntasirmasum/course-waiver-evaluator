@@ -52,12 +52,23 @@ async fn ollama_proxy(
     Ok(text)
 }
 
+/// Trigger the native OS print dialog (WKWebView NSPrintOperation on macOS,
+/// WebView2 print on Windows). JavaScript `window.print()` is a no-op inside
+/// macOS WKWebView, so routing through Tauri's native `window.print()` fixes
+/// Print / Save as PDF on macOS.
+#[tauri::command]
+fn print_current_window(window: tauri::WebviewWindow) -> Result<(), String> {
+    window
+        .print()
+        .map_err(|e| format!("Failed to open native print dialog: {e}"))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
-        .invoke_handler(tauri::generate_handler![ollama_proxy])
+        .invoke_handler(tauri::generate_handler![ollama_proxy, print_current_window])
         .run(tauri::generate_context!())
         .expect("error while running Course Waiver Evaluator");
 }

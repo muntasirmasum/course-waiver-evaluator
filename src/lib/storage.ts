@@ -58,7 +58,27 @@ export function loadCourses(): ReferenceCourse[] {
       return initial;
     }
     const parsed = JSON.parse(raw) as ReferenceCourse[];
-    return Array.isArray(parsed) && parsed.length > 0 ? parsed : [DEFAULT_EPI501_COURSE];
+    if (!Array.isArray(parsed) || parsed.length === 0) {
+      return [DEFAULT_EPI501_COURSE];
+    }
+    // Migrate older v1.0.0 built-in EPI 501 example to include required flags & rubricVersion
+    let migrated = false;
+    const updated = parsed.map((c) => {
+      if (
+        c.id === DEFAULT_EPI501_COURSE.id &&
+        c.isBuiltIn &&
+        !c.rubricVersion &&
+        !c.topics.some((t) => t.required)
+      ) {
+        migrated = true;
+        return DEFAULT_EPI501_COURSE;
+      }
+      return c;
+    });
+    if (migrated) {
+      localStorage.setItem(COURSES_KEY, JSON.stringify(updated));
+    }
+    return updated;
   } catch {
     return [DEFAULT_EPI501_COURSE];
   }

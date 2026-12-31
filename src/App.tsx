@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import {
   BookOpen,
   CheckCircle2,
@@ -42,6 +43,7 @@ import {
 import {
   checkOllamaStatus,
   compareSyllabiOllama,
+  isTauriRuntime,
   pickDefaultChatModel,
   pickDefaultEmbedModel,
 } from "./lib/ollamaEngine";
@@ -518,8 +520,20 @@ export function App() {
     }
   }
 
-  function handlePrintPdf() {
+  async function handlePrintPdf() {
     if (!result || !evaluatedRef) return;
+    if (isTauriRuntime()) {
+      try {
+        await invoke("print_current_window");
+        return;
+      } catch (err) {
+        showToast(
+          `Could not open print dialog: ${
+            err instanceof Error ? err.message : String(err)
+          }`
+        );
+      }
+    }
     window.print();
   }
 
@@ -1147,7 +1161,7 @@ export function App() {
                       onToggleInputs={() => setInputsCollapsed((c) => !c)}
                       onNextStudent={handleNextStudent}
                       onSaveHtml={() => void handleSaveHtmlReport()}
-                      onPrintPdf={handlePrintPdf}
+                      onPrintPdf={() => void handlePrintPdf()}
                       savingReport={savingReport}
                     />
                   </div>

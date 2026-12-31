@@ -421,9 +421,10 @@ export const REPORT_STYLES = `
   .meta-line { font-size: 12px; color: #475569; }
   .audit-stamp { font-size: 11px; color: #334155; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px; padding: 8px 10px; margin: 10px 0 14px; }
   .audit-stamp code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 4px; padding: 1px 4px; font-size: 10.5px; }
-  .sig-row { display: flex; gap: 36px; margin-top: 42px; }
+  .sig-row { display: flex; gap: 36px; margin-top: 42px; page-break-inside: avoid; break-inside: avoid; }
   .sig-block { flex: 1; font-size: 12px; color: #475569; }
   .sig-line { border-top: 1px solid #334155; margin-bottom: 5px; }
+  .score-banner, .decision-box, .audit-stamp, .data-table tr { page-break-inside: avoid; break-inside: avoid; }
   .decision-box { background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px; padding: 12px 16px; margin-top: 16px; }
   .decision-pill { display: inline-block; padding: 2px 10px; border-radius: 999px; background: #e0e7ff; color: #3730a3; font-weight: 700; font-size: 12px; }
   .footer-note { margin-top: 18px; font-size: 11px; font-style: italic; color: #64748b; }
