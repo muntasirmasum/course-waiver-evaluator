@@ -5,6 +5,7 @@ import {
   compareSyllabiLocal,
   computeRubricHash,
   computeSyllabusHash,
+  evaluateEligibilityPolicy,
   extractStudentMetadata,
   findEvidenceSnippets,
   jaroWinklerDistance,
@@ -326,5 +327,119 @@ Week 11: Confounding and Mantel-Haenszel stratified analysis.`;
     );
     expect(html).toContain(run1.rubricHash);
     expect(html).toContain(run1.syllabusHash);
+  });
+
+  it("evaluates grade, recency, credits, and course level policies deterministically", () => {
+    const policy = DEFAULT_EPI501_COURSE.eligibilityPolicy!;
+
+    // 1. All fields unentered -> passed=true (no failures), hasUnverified=true (content-only reminder)
+    const unverified = evaluateEligibilityPolicy(policy, {}, 2026);
+    expect(unverified.passed).toBe(true);
+    expect(unverified.hasUnverified).toBe(true);
+    expect(unverified.unverifiedRules.length).toBe(4);
+
+    // 2. Passing student (B, 2023, 3 credits, graduate)
+    const passing = evaluateEligibilityPolicy(
+      policy,
+      { gradeEarned: "B", yearTaken: 2023, creditsEarned: 3, courseLevel: "graduate" },
+      2026
+    );
+    expect(passing.passed).toBe(true);
+    expect(passing.hasUnverified).toBe(false);
+    expect(passing.failedRules.length).toBe(0);
+
+    // 3. Pass/Satisfactory grade is flagged as unverified rather than hard-failed
+    const passGrade = evaluateEligibilityPolicy(
+      policy,
+      { gradeEarned: "P", yearTaken: 2025, creditsEarned: 3, courseLevel: "graduate" },
+      2026
+    );
+    expect(passGrade.passed).toBe(true);
+    expect(passGrade.unverifiedRules.map((u) => u.rule)).toEqual(["grade"]);
+
+    // 4. Failing student (B- grade, 2018 -> 8 yrs old, 2 credits, undergraduate)
+    const failing = evaluateEligibilityPolicy(
+      policy,
+      { gradeEarned: "B-", yearTaken: 2018, creditsEarned: 2, courseLevel: "undergraduate" },
+      2026
+    );
+    expect(failing.passed).toBe(false);
+    expect(failing.failedRules.map((f) => f.rule)).toEqual([
+      "grade",
+      "recency",
+      "credits",
+      "level",
+    ]);
+
+    // 5. High syllabus match + failing grade -> preserves content score, overrides recommendation to Deny
+    const strongSyllabus = `
+      PH 500: Introduction to Epidemiology (3 credits)
+      History of epidemiology, John Snow, cholera, public health surveillance.
+      Measures of disease frequency: incidence rate, cumulative incidence, prevalence proportion, person-time, mortality rate, direct standardization.
+      Measures of comparison: relative risk, risk ratio, odds ratio, rate ratio, attributable risk, risk difference, population attributable risk, number needed to treat.
+      Descriptive epidemiology: person, place, time, epidemic curve, outbreak, endemic, pandemic.
+      Cross-sectional survey, ecologic study, ecological fallacy, randomized controlled trial (RCT), blinding, randomization.
+      Cohort studies, prospective, retrospective, follow-up, loss to follow-up, case-control studies, matching.
+      Bias: selection bias, information bias, recall bias, misclassification, healthy worker effect, internal validity.
+      Confounding, stratification, Mantel-Haenszel adjustment, DAG, directed acyclic graph.
+      Random error, precision, confidence interval, p-value, sample size, power, hypothesis testing, chi-square, t-test.
+      Effect measure modification, interaction, stratified analysis, subgroup analysis.
+      Causation, Bradford Hill criteria, dose-response, temporal relationship, causal pie.
+      Public health screening: sensitivity, specificity, PPV, NPV, ROC curve, lead time, overdiagnosis.
+      Draw appropriate inferences from epidemiologic data and communicate findings to lay and professional audiences.
+    `;
+
+    const contentOnly = compareSyllabiLocal(strongSyllabus, DEFAULT_EPI501_COURSE, 75, undefined, {}, 2026);
+    expect(contentOnly.overallScore).toBeGreaterThanOrEqual(75);
+    expect(contentOnly.recommendation).toBe("Approve");
+    expect(contentOnly.eligibility?.hasUnverified).toBe(true);
+
+    const lowGradeRes = compareSyllabiLocal(
+      strongSyllabus,
+      DEFAULT_EPI501_COURSE,
+      75,
+      undefined,
+      { gradeEarned: "C+", yearTaken: 2024, creditsEarned: 3, courseLevel: "graduate" },
+      2026
+    );
+    expect(lowGradeRes.overallScore).toBe(contentOnly.overallScore);
+    expect(lowGradeRes.recommendation).toBe("Deny");
+    expect(lowGradeRes.eligibility?.failedRules.map((f) => f.rule)).toEqual(["grade"]);
+
+    // 6. Report HTML and Email Draft reflect policy failure clearly
+    const html = generateStandaloneReportHtml(
+      lowGradeRes,
+      {
+        name: "Casey Kim",
+        institution: "State U",
+        courseName: "PH 500",
+        gradeEarned: "C+",
+        yearTaken: 2024,
+        creditsEarned: 3,
+        courseLevel: "graduate",
+      },
+      DEFAULT_EPI501_COURSE,
+      DEFAULT_SETTINGS
+    );
+    expect(html).toContain("Course Eligibility Policy Not Met");
+    expect(html).toContain("C+ (2.3)");
+
+    const email = buildDecisionEmailDraft(
+      lowGradeRes,
+      { name: "Casey Kim", institution: "State U", courseName: "PH 500" },
+      DEFAULT_EPI501_COURSE,
+      DEFAULT_SETTINGS
+    );
+    expect(email.body).toContain("departmental waiver eligibility policy");
+    expect(email.body).toContain("Minimum Grade");
+
+    // 7. Changing eligibilityPolicy changes the audit rubricHash
+    const stricterRef = {
+      ...DEFAULT_EPI501_COURSE,
+      eligibilityPolicy: { ...policy, minGrade: "A-" as const },
+    };
+    expect(computeRubricHash(stricterRef)).not.toBe(
+      computeRubricHash(DEFAULT_EPI501_COURSE)
+    );
   });
 });

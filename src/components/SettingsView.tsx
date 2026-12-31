@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import type { AppSettings, OllamaStatus, ThemePreference } from "../types";
 import { isTauriRuntime } from "../lib/ollamaEngine";
+import { EligibilityPolicyEditor } from "./EligibilityPolicyEditor";
 
 interface SettingsViewProps {
   settings: AppSettings;
@@ -195,6 +196,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             {draft.defaultApproveThreshold - 1}%, Deny &lt;
             {Math.max(0, draft.defaultApproveThreshold - 15)}%.
           </p>
+        </div>
+
+        <div className="pt-2">
+          <EligibilityPolicyEditor
+            policy={draft.defaultEligibilityPolicy}
+            onChange={(nextPolicy) =>
+              setDraft({ ...draft, defaultEligibilityPolicy: nextPolicy })
+            }
+            title="Default Departmental Waiver Eligibility Policy"
+            description="Applied automatically to newly created or ad-hoc uploaded reference courses. Each saved course in the Course Library can override these rules individually."
+            compact
+          />
         </div>
       </section>
 

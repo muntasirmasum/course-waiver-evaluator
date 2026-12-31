@@ -4,6 +4,7 @@ import type {
   ComparisonResult,
   OllamaStatus,
   ReferenceCourse,
+  StudentInfo,
   StudentSyllabusFile,
 } from "../types";
 import {
@@ -225,6 +226,7 @@ export interface OllamaCompareOptions {
   useChat?: boolean;
   threshold?: number;
   studentFiles?: StudentSyllabusFile[];
+  studentInfo?: Partial<StudentInfo>;
   onProgress?: (message: string) => void;
 }
 
@@ -239,6 +241,7 @@ export async function compareSyllabiOllama(
     useChat = true,
     threshold = 75,
     studentFiles,
+    studentInfo,
     onProgress,
   } = options;
 
@@ -251,7 +254,8 @@ export async function compareSyllabiOllama(
     studentText,
     reference,
     threshold,
-    studentFiles
+    studentFiles,
+    studentInfo
   );
 
   let aiSummary: string | null = null;
@@ -425,6 +429,11 @@ export async function askEvaluationFollowUp(
     `Topic Coverage: ${result.topicScore}% | Objective Alignment: ${result.objectiveScore}%`,
     `Strengths: ${result.strengths.length ? result.strengths.join("; ") : "None listed"}`,
     `Identified Gaps: ${result.gaps.length ? result.gaps.join("; ") : "None noted"}`,
+    result.eligibility?.failedRules.length
+      ? `Eligibility Policy Violations: ${result.eligibility.failedRules
+          .map((f) => `${f.label}: ${f.message}`)
+          .join("; ")}`
+      : "",
     result.aiSummary ? `Prior AI Summary: ${result.aiSummary}` : "",
     reference.rawText ? `\nReference Syllabus Excerpt:\n${reference.rawText.slice(0, 2000)}` : "",
     `\nStudent Syllabus Excerpt:\n${studentText.slice(0, 3500)}`,

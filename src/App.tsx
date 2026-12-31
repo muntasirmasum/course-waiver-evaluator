@@ -25,8 +25,10 @@ import {
 import type {
   AppSettings,
   ComparisonResult,
+  CourseLevel,
   EvaluationRecord,
   InstructorDecision,
+  LetterGrade,
   OllamaStatus,
   ReferenceCourse,
   StudentInfo,
@@ -38,6 +40,8 @@ import {
   combineStudentSyllabi,
   compareSyllabiLocal,
   extractStudentMetadata,
+  formatEligibilityPolicySummary,
+  LETTER_GRADE_OPTIONS,
   parseSyllabusToReference,
 } from "./lib/nlpEngine";
 import {
@@ -158,6 +162,10 @@ export function App() {
     name: "",
     institution: "",
     courseName: "",
+    gradeEarned: "",
+    yearTaken: "",
+    creditsEarned: "",
+    courseLevel: "",
   });
   const [studentFiles, setStudentFiles] = useState<StudentSyllabusFile[]>([]);
   const [studentPastedText, setStudentPastedText] = useState("");
@@ -314,6 +322,10 @@ export function App() {
         adHocRefName.trim() || fileName?.replace(/\.[^.]+$/, "") || undefined,
       institution: settings.institutionName || undefined,
     });
+    parsed.eligibilityPolicy = {
+      ...settings.defaultEligibilityPolicy,
+      minCredits: parsed.credits || settings.defaultEligibilityPolicy.minCredits,
+    };
     setAdHocParsedRef(parsed);
     if (!adHocRefName.trim() && parsed.courseName) {
       setAdHocRefName(parsed.courseName);
@@ -324,38 +336,79 @@ export function App() {
     }
   }
 
-  // Auto-detect student's prior course title & institution from uploaded files
+  // Auto-detect student's prior course title, institution, credits, year & level
   function handleStudentFilesChange(nextFiles: StudentSyllabusFile[]) {
     setStudentFiles(nextFiles);
     if (nextFiles.length === 0) {
       setAutoDetectedHint(false);
       return;
     }
-    if (!studentInfo.courseName.trim() || !studentInfo.institution.trim()) {
-      const detectedTitles: string[] = [];
-      let detectedInst: string | undefined;
-      for (const f of nextFiles) {
-        const d = extractStudentMetadata(f.text, f.fileName);
-        if (d.courseName) detectedTitles.push(d.courseName);
-        if (!detectedInst && d.institution) detectedInst = d.institution;
+    const detectedTitles: string[] = [];
+    let detectedInst: string | undefined;
+    let totalCredits = 0;
+    let hasCredits = false;
+    let oldestYear: number | undefined;
+    let detectedLevel: CourseLevel | undefined;
+
+    for (const f of nextFiles) {
+      const d = extractStudentMetadata(f.text, f.fileName);
+      if (d.courseName) detectedTitles.push(d.courseName);
+      if (!detectedInst && d.institution) detectedInst = d.institution;
+      if (d.creditsEarned) {
+        totalCredits += d.creditsEarned;
+        hasCredits = true;
       }
-      if (detectedTitles.length > 0 || detectedInst) {
-        setStudentInfo((prev) => ({
-          ...prev,
-          courseName: prev.courseName.trim()
-            ? prev.courseName
-            : detectedTitles.join(" + "),
-          institution: prev.institution.trim()
-            ? prev.institution
-            : detectedInst ?? "",
-        }));
-        setAutoDetectedHint(true);
+      if (d.yearTaken && (oldestYear === undefined || d.yearTaken < oldestYear)) {
+        oldestYear = d.yearTaken;
       }
+      if (d.courseLevel === "undergraduate") {
+        detectedLevel = "undergraduate";
+      } else if (d.courseLevel === "graduate" && !detectedLevel) {
+        detectedLevel = "graduate";
+      }
+    }
+
+    if (
+      detectedTitles.length > 0 ||
+      detectedInst ||
+      hasCredits ||
+      oldestYear ||
+      detectedLevel
+    ) {
+      setStudentInfo((prev) => ({
+        ...prev,
+        courseName: prev.courseName.trim()
+          ? prev.courseName
+          : detectedTitles.join(" + "),
+        institution: prev.institution.trim()
+          ? prev.institution
+          : detectedInst ?? "",
+        creditsEarned:
+          prev.creditsEarned !== "" && prev.creditsEarned !== undefined
+            ? prev.creditsEarned
+            : hasCredits
+            ? totalCredits
+            : "",
+        yearTaken:
+          prev.yearTaken !== "" && prev.yearTaken !== undefined
+            ? prev.yearTaken
+            : oldestYear ?? "",
+        courseLevel: prev.courseLevel || detectedLevel || "",
+      }));
+      setAutoDetectedHint(true);
     }
   }
 
   function handleNextStudent() {
-    setStudentInfo({ name: "", institution: "", courseName: "" });
+    setStudentInfo({
+      name: "",
+      institution: "",
+      courseName: "",
+      gradeEarned: "",
+      yearTaken: "",
+      creditsEarned: "",
+      courseLevel: "",
+    });
     setStudentFiles([]);
     setStudentPastedText("");
     setAutoDetectedHint(false);
@@ -415,13 +468,16 @@ export function App() {
               ...adHocParsedRef,
               courseName: adHocRefName.trim() || adHocParsedRef.courseName,
             }
-          : parseSyllabusToReference(adHocRefText, {
-              courseName:
-                adHocRefName.trim() ||
-                adHocRefFile?.replace(/\.[^.]+$/, "") ||
-                undefined,
-              institution: settings.institutionName || undefined,
-            });
+          : {
+              ...parseSyllabusToReference(adHocRefText, {
+                courseName:
+                  adHocRefName.trim() ||
+                  adHocRefFile?.replace(/\.[^.]+$/, "") ||
+                  undefined,
+                institution: settings.institutionName || undefined,
+              }),
+              eligibilityPolicy: { ...settings.defaultEligibilityPolicy },
+            };
 
       const effectiveThreshold = isStudentMode
         ? settings.defaultApproveThreshold
@@ -445,6 +501,7 @@ export function App() {
             useChat: true,
             threshold: effectiveThreshold,
             studentFiles: activeFiles,
+            studentInfo,
             onProgress: (m) => setProgressMsg(m),
           });
         } catch (err) {
@@ -452,7 +509,8 @@ export function App() {
             combinedStudentText,
             refCourse,
             effectiveThreshold,
-            activeFiles
+            activeFiles,
+            studentInfo
           );
           compResult.aiNote = `Ollama analysis failed (${
             err instanceof Error ? err.message : "connection error"
@@ -464,7 +522,8 @@ export function App() {
           combinedStudentText,
           refCourse,
           effectiveThreshold,
-          activeFiles
+          activeFiles,
+          studentInfo
         );
       }
 
@@ -552,6 +611,10 @@ export function App() {
       name: "Jordan Rivera (Sample)",
       institution: "Sample State University",
       courseName: "PH 502: Fundamentals of Epidemiologic Methods",
+      gradeEarned: "A-",
+      yearTaken: new Date().getFullYear() - 1,
+      creditsEarned: 3,
+      courseLevel: "graduate",
     };
 
     const sampleFile: StudentSyllabusFile = {
@@ -573,7 +636,8 @@ export function App() {
       SAMPLE_STUDENT_SYLLABUS,
       sampleRef,
       isStudentMode ? settings.defaultApproveThreshold : threshold,
-      [sampleFile]
+      [sampleFile],
+      sampleStudent
     );
     setEvaluatedRef(sampleRef);
     setResult(demoResult);
@@ -855,24 +919,45 @@ export function App() {
                             ))}
                           </select>
                           {selectedLibraryCourse && (
-                            <div className="mt-2 flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
-                              <span>
-                                {selectedLibraryCourse.topics.length} topics &bull;{" "}
-                                {
-                                  selectedLibraryCourse.topics.filter(
-                                    (t) => t.required
-                                  ).length
-                                }{" "}
-                                required
-                              </span>
-                              {!isStudentMode && (
-                                <button
-                                  type="button"
-                                  onClick={() => setActiveTab("courses")}
-                                  className="font-medium text-indigo-600 hover:underline dark:text-indigo-400"
-                                >
-                                  Edit weights / courses
-                                </button>
+                            <div className="mt-2 space-y-1.5">
+                              <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+                                <span>
+                                  {selectedLibraryCourse.topics.length} topics &bull;{" "}
+                                  {
+                                    selectedLibraryCourse.topics.filter(
+                                      (t) => t.required
+                                    ).length
+                                  }{" "}
+                                  required
+                                </span>
+                                {!isStudentMode && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setActiveTab("courses")}
+                                    className="font-medium text-indigo-600 hover:underline dark:text-indigo-400"
+                                  >
+                                    Edit weights / policy
+                                  </button>
+                                )}
+                              </div>
+                              {formatEligibilityPolicySummary(
+                                selectedLibraryCourse.eligibilityPolicy
+                              ).length > 0 && (
+                                <div className="flex flex-wrap items-center gap-1 text-[10px]">
+                                  <span className="font-semibold text-slate-400 uppercase dark:text-slate-500">
+                                    Policy:
+                                  </span>
+                                  {formatEligibilityPolicySummary(
+                                    selectedLibraryCourse.eligibilityPolicy
+                                  ).map((tag) => (
+                                    <span
+                                      key={tag}
+                                      className="rounded bg-slate-100 px-1.5 py-0.5 font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                                    >
+                                      {tag}
+                                    </span>
+                                  ))}
+                                </div>
                               )}
                             </div>
                           )}
@@ -979,9 +1064,94 @@ export function App() {
                             className="w-full rounded-lg border border-slate-200 bg-slate-50/50 px-2.5 py-1.5 text-xs focus:border-indigo-400 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-500"
                           />
                         </div>
+                        {/* Optional Transcript / Eligibility Policy Fields */}
+                        <div className="border-t border-slate-100 pt-2 dark:border-slate-800">
+                          <div className="mb-1.5 flex items-center justify-between text-[10px] font-semibold tracking-wide text-slate-400 uppercase dark:text-slate-500">
+                            <span>Prior Course Eligibility (Optional)</span>
+                            {studentFiles.length > 1 && (
+                              <span className="font-normal normal-case">
+                                Combined cr. / lowest grade
+                              </span>
+                            )}
+                          </div>
+                          <div className="grid grid-cols-2 gap-2">
+                            <select
+                              aria-label="Grade Earned"
+                              value={studentInfo.gradeEarned ?? ""}
+                              onChange={(e) =>
+                                setStudentInfo({
+                                  ...studentInfo,
+                                  gradeEarned: e.target.value as LetterGrade | "",
+                                })
+                              }
+                              className="w-full rounded-lg border border-slate-200 bg-slate-50/50 px-2 py-1.5 text-xs text-slate-700 focus:border-indigo-400 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                            >
+                              <option value="">Grade Earned...</option>
+                              {LETTER_GRADE_OPTIONS.map((g) => (
+                                <option key={g.value} value={g.value}>
+                                  Grade: {g.label}
+                                </option>
+                              ))}
+                            </select>
+
+                            <select
+                              aria-label="Course Level"
+                              value={studentInfo.courseLevel ?? ""}
+                              onChange={(e) =>
+                                setStudentInfo({
+                                  ...studentInfo,
+                                  courseLevel: e.target.value as CourseLevel | "",
+                                })
+                              }
+                              className="w-full rounded-lg border border-slate-200 bg-slate-50/50 px-2 py-1.5 text-xs text-slate-700 focus:border-indigo-400 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                            >
+                              <option value="">Course Level...</option>
+                              <option value="graduate">Level: Graduate</option>
+                              <option value="undergraduate">
+                                Level: Undergraduate
+                              </option>
+                            </select>
+
+                            <input
+                              type="number"
+                              min={1990}
+                              max={new Date().getFullYear() + 1}
+                              value={studentInfo.yearTaken ?? ""}
+                              onChange={(e) =>
+                                setStudentInfo({
+                                  ...studentInfo,
+                                  yearTaken: e.target.value
+                                    ? parseInt(e.target.value, 10)
+                                    : "",
+                                })
+                              }
+                              placeholder="Year Taken (e.g., 2024)"
+                              className="w-full rounded-lg border border-slate-200 bg-slate-50/50 px-2.5 py-1.5 text-xs focus:border-indigo-400 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-500"
+                            />
+
+                            <input
+                              type="number"
+                              min={0.5}
+                              max={18}
+                              step={0.5}
+                              value={studentInfo.creditsEarned ?? ""}
+                              onChange={(e) =>
+                                setStudentInfo({
+                                  ...studentInfo,
+                                  creditsEarned: e.target.value
+                                    ? parseFloat(e.target.value)
+                                    : "",
+                                })
+                              }
+                              placeholder="Credits (e.g., 3)"
+                              className="w-full rounded-lg border border-slate-200 bg-slate-50/50 px-2.5 py-1.5 text-xs focus:border-indigo-400 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-500"
+                            />
+                          </div>
+                        </div>
+
                         {autoDetectedHint && (
                           <div className="text-[10.5px] text-indigo-600 dark:text-indigo-400">
-                            Auto-filled course details from syllabus header — edit if needed.
+                            Auto-filled course details from syllabus header — enter grade &amp; verify if needed.
                           </div>
                         )}
                       </div>
@@ -1284,6 +1454,7 @@ export function App() {
                 defaultInstitution={
                   settings.institutionName || settings.departmentName
                 }
+                defaultEligibilityPolicy={settings.defaultEligibilityPolicy}
               />
             </div>
           )}

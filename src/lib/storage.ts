@@ -29,6 +29,12 @@ export const DEFAULT_SETTINGS: AppSettings = {
   evaluatorName: "",
   reportTitle: "Course Waiver Evaluation Report",
   defaultApproveThreshold: 75,
+  defaultEligibilityPolicy: {
+    minGrade: "B",
+    maxAgeYears: 5,
+    minCredits: 3,
+    requiredLevel: "graduate",
+  },
   ollamaHost: DEFAULT_OLLAMA_HOST,
   preferredChatModel: DEFAULT_CHAT_MODEL,
   preferredEmbedModel: DEFAULT_EMBED_MODEL,
@@ -39,7 +45,15 @@ export function loadSettings(): AppSettings {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) return { ...DEFAULT_SETTINGS };
-    return { ...DEFAULT_SETTINGS, ...(JSON.parse(raw) as Partial<AppSettings>) };
+    const parsed = JSON.parse(raw) as Partial<AppSettings>;
+    return {
+      ...DEFAULT_SETTINGS,
+      ...parsed,
+      defaultEligibilityPolicy: {
+        ...DEFAULT_SETTINGS.defaultEligibilityPolicy,
+        ...(parsed.defaultEligibilityPolicy ?? {}),
+      },
+    };
   } catch {
     return { ...DEFAULT_SETTINGS };
   }
@@ -61,17 +75,21 @@ export function loadCourses(): ReferenceCourse[] {
     if (!Array.isArray(parsed) || parsed.length === 0) {
       return [DEFAULT_EPI501_COURSE];
     }
-    // Migrate older v1.0.0 built-in EPI 501 example to include required flags & rubricVersion
+    // Migrate older built-in EPI 501 example to include required flags, rubricVersion, and eligibilityPolicy
     let migrated = false;
     const updated = parsed.map((c) => {
-      if (
-        c.id === DEFAULT_EPI501_COURSE.id &&
-        c.isBuiltIn &&
-        !c.rubricVersion &&
-        !c.topics.some((t) => t.required)
-      ) {
-        migrated = true;
-        return DEFAULT_EPI501_COURSE;
+      if (c.id === DEFAULT_EPI501_COURSE.id && c.isBuiltIn) {
+        if (!c.rubricVersion && !c.topics.some((t) => t.required)) {
+          migrated = true;
+          return DEFAULT_EPI501_COURSE;
+        }
+        if (!c.eligibilityPolicy) {
+          migrated = true;
+          return {
+            ...c,
+            eligibilityPolicy: DEFAULT_EPI501_COURSE.eligibilityPolicy,
+          };
+        }
       }
       return c;
     });

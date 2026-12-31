@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import type { ReferenceCourse, TopicItem, TopicPriority } from "../types";
 import { priorityToWeight, weightToPriority } from "../lib/nlpEngine";
+import { EligibilityPolicyEditor } from "./EligibilityPolicyEditor";
 
 interface TopicWeightingEditorProps {
   topics: TopicItem[];
@@ -414,6 +415,14 @@ export const TopicWeightingModal: React.FC<TopicWeightingModalProps> = ({
               />
             </div>
           </div>
+
+          <EligibilityPolicyEditor
+            policy={draft.eligibilityPolicy}
+            onChange={(nextPolicy) =>
+              setDraft({ ...draft, eligibilityPolicy: nextPolicy })
+            }
+            compact
+          />
 
           <TopicWeightingEditor
             topics={draft.topics}

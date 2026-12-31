@@ -1,5 +1,56 @@
 export type TopicPriority = "core" | "standard" | "supporting";
 
+export type LetterGrade =
+  | "A"
+  | "A-"
+  | "B+"
+  | "B"
+  | "B-"
+  | "C+"
+  | "C"
+  | "C-"
+  | "D+"
+  | "D"
+  | "F"
+  | "P"
+  | "S";
+
+export type MinimumGradeOption = "" | "A" | "A-" | "B+" | "B" | "B-" | "C+" | "C";
+
+export type CourseLevel = "graduate" | "undergraduate";
+
+export type RequiredCourseLevel = "any" | "graduate";
+
+export interface CourseEligibilityPolicy {
+  /** Minimum earned letter grade (e.g. "B"). Empty/undefined disables check. */
+  minGrade?: MinimumGradeOption;
+  /** Maximum course age in years (e.g. 5 or 7). 0/undefined disables check. */
+  maxAgeYears?: number;
+  /** Minimum prior credit hours (e.g. 3). 0/undefined disables check. */
+  minCredits?: number;
+  /** Require prior course to be graduate-level ("graduate") or allow "any". */
+  requiredLevel?: RequiredCourseLevel;
+}
+
+export type EligibilityCheckStatus = "pass" | "fail" | "unverified";
+
+export interface EligibilityCheckItem {
+  rule: "grade" | "recency" | "credits" | "level";
+  label: string;
+  requirement: string;
+  actual: string;
+  status: EligibilityCheckStatus;
+  message: string;
+}
+
+export interface EligibilityEvaluation {
+  checks: EligibilityCheckItem[];
+  passed: boolean;
+  hasUnverified: boolean;
+  failedRules: EligibilityCheckItem[];
+  unverifiedRules: EligibilityCheckItem[];
+}
+
 export interface TopicItem {
   topic: string;
   keywords: string[];
@@ -45,6 +96,8 @@ export interface ReferenceCourse {
   /** Optional departmental rubric metadata for multi-section consistency */
   rubricVersion?: string;
   rubricApprovedBy?: string;
+  /** Optional departmental waiver eligibility policy (grade, recency, credits, level) */
+  eligibilityPolicy?: CourseEligibilityPolicy;
   /** Original raw syllabus text if imported from a syllabus file or ad-hoc upload */
   rawText?: string;
   /** True for built-in example courses shipped with the app */
@@ -98,6 +151,8 @@ export interface ComparisonResult {
   gaps: string[];
   /** Topics marked `required: true` that were Missing in the student syllabus(es) */
   missingRequiredTopics: string[];
+  /** Deterministic course eligibility policy check (grade, recency, credits, level) */
+  eligibility?: EligibilityEvaluation;
   /** Number of student syllabi combined in this evaluation */
   studentFileCount?: number;
   studentFileNames?: string[];
@@ -118,6 +173,10 @@ export interface StudentInfo {
   institution: string;
   courseName: string;
   semester?: string;
+  gradeEarned?: LetterGrade | "";
+  yearTaken?: number | "";
+  creditsEarned?: number | "";
+  courseLevel?: CourseLevel | "";
 }
 
 export interface AppSettings {
@@ -126,6 +185,7 @@ export interface AppSettings {
   evaluatorName: string;
   reportTitle: string;
   defaultApproveThreshold: number;
+  defaultEligibilityPolicy: CourseEligibilityPolicy;
   ollamaHost: string;
   preferredChatModel: string;
   preferredEmbedModel: string;

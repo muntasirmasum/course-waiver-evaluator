@@ -63,6 +63,12 @@ export function buildDecisionEmailDraft(
           .join("\n")
       : "";
 
+  const failedPolicy = result.eligibility?.failedRules ?? [];
+  const policyList =
+    failedPolicy.length > 0
+      ? failedPolicy.map((f) => `  - ${f.label}: ${f.message}`).join("\n")
+      : "";
+
   const notesBlock = review?.notes?.trim()
     ? `\nAdditional Notes:\n${review.notes.trim()}\n`
     : "";
@@ -75,9 +81,15 @@ export function buildDecisionEmailDraft(
       gapsList ? `\n\nTopics with limited coverage in the submitted syllabus:\n${gapsList}` : ""
     }`;
   } else if (effectiveOutcome === "Denied") {
-    mainParagraph = `Thank you for submitting your syllabus for ${priorCourse}${priorInst} to request a waiver for ${refCourse}. After reviewing the syllabus content (automated syllabus overlap: ${result.overallScore}%), I am unable to approve the waiver because several required topics are not sufficiently covered.${
-      gapsList ? `\n\nKey areas not sufficiently covered:\n${gapsList}` : ""
-    }\n\nPlease plan to enroll in ${refCourse}, or reply if you have additional course documentation (such as detailed weekly readings or exams) that clarifies coverage of the topics above.`;
+    if (failedPolicy.length > 0 && result.overallScore >= result.approveThreshold) {
+      mainParagraph = `Thank you for submitting your syllabus for ${priorCourse}${priorInst} to request a waiver for ${refCourse}. Although the syllabus content overlap is ${result.overallScore}%, I am unable to approve the waiver because the prior course does not meet our departmental waiver eligibility policy:\n${policyList}\n\nPlease plan to enroll in ${refCourse}, or reply if you believe any of the course details above were recorded incorrectly.`;
+    } else {
+      mainParagraph = `Thank you for submitting your syllabus for ${priorCourse}${priorInst} to request a waiver for ${refCourse}. After reviewing the submission (automated syllabus overlap: ${result.overallScore}%), I am unable to approve the waiver.${
+        policyList ? `\n\nEligibility policy requirement(s) not met:\n${policyList}` : ""
+      }${
+        gapsList ? `\n\nKey syllabus areas not sufficiently covered:\n${gapsList}` : ""
+      }\n\nPlease plan to enroll in ${refCourse}, or reply if you have additional course documentation (such as detailed weekly readings or exams) that clarifies coverage of the topics above.`;
+    }
   } else {
     mainParagraph = `Thank you for submitting your syllabus for ${priorCourse}${priorInst} for a ${refCourse} waiver request. Initial syllabus review shows partial alignment (${result.overallScore}%), and I would like to clarify coverage of a few topics before making a final decision.${
       gapsList ? `\n\nTopics I would like to clarify:\n${gapsList}` : ""
@@ -147,6 +159,42 @@ export function buildReportBodyHtml(
   const studentName = studentInfo.name.trim() || "Not provided";
   const studentInst = studentInfo.institution.trim() || "Not provided";
   const studentCourse = studentInfo.courseName.trim() || "Not provided";
+  const credentialsParts: string[] = [];
+  if (studentInfo.gradeEarned) credentialsParts.push(`Grade: ${studentInfo.gradeEarned}`);
+  if (studentInfo.yearTaken) credentialsParts.push(`Year: ${studentInfo.yearTaken}`);
+  if (studentInfo.creditsEarned) credentialsParts.push(`Credits: ${studentInfo.creditsEarned}`);
+  if (studentInfo.courseLevel) {
+    credentialsParts.push(
+      `Level: ${studentInfo.courseLevel === "graduate" ? "Graduate" : "Undergraduate"}`
+    );
+  }
+  const credentialsLine = credentialsParts.join(" • ");
+  const eligibility = result.eligibility;
+  const eligibilityRows =
+    eligibility && eligibility.checks.length > 0
+      ? eligibility.checks
+          .map((c) => {
+            const cls =
+              c.status === "pass"
+                ? "status-covered"
+                : c.status === "fail"
+                ? "status-missing"
+                : "status-partial";
+            const label =
+              c.status === "pass"
+                ? "Pass"
+                : c.status === "fail"
+                ? "Failed"
+                : "Not Verified";
+            return `<tr>
+              <td><strong>${esc(c.label)}</strong></td>
+              <td>${esc(c.requirement)}</td>
+              <td>${esc(c.actual)}</td>
+              <td><span class="badge ${cls}">${label}</span></td>
+            </tr>`;
+          })
+          .join("")
+      : "";
   const targetCourse = `${reference.courseName}${
     reference.credits ? ` (${reference.credits} cr.)` : ""
   }`;
@@ -237,6 +285,11 @@ export function buildReportBodyHtml(
           <tr><th>Prior Institution</th><td>${esc(studentInst)}</td></tr>
           <tr><th>Prior Course Taken</th><td>${esc(studentCourse)}</td></tr>
           ${
+            credentialsLine
+              ? `<tr><th>Prior Course Credentials</th><td>${esc(credentialsLine)}</td></tr>`
+              : ""
+          }
+          ${
             submittedFilesLine
               ? `<tr><th>Submitted Syllabus File(s)</th><td>${esc(submittedFilesLine)}</td></tr>`
               : ""
@@ -259,6 +312,28 @@ export function buildReportBodyHtml(
         </tbody>
       </table>
     </section>
+
+    ${
+      eligibility && eligibility.failedRules.length > 0
+        ? `<div class="req-alert">
+            <strong>Course Eligibility Policy Not Met:</strong>
+            ${esc(
+              eligibility.failedRules
+                .map((f) => `${f.label} — ${f.message}`)
+                .join(" | ")
+            )}
+          </div>`
+        : eligibility && eligibility.unverifiedRules.length > 0
+        ? `<div class="student-banner" style="background:#fffbeb;border-color:#fcd34d;color:#92400e;">
+            <strong>Transcript Verification Pending:</strong>
+            ${esc(
+              eligibility.unverifiedRules
+                .map((u) => `${u.label} (${u.requirement})`)
+                .join(", ")
+            )} not entered yet. Verify on official transcript before final approval.
+          </div>`
+        : ""
+    }
 
     ${
       missingReq.length > 0
@@ -292,6 +367,18 @@ export function buildReportBodyHtml(
         }
       </div>
     </section>
+
+    ${
+      eligibilityRows
+        ? `<section>
+            <h2>Course Eligibility Policy Check</h2>
+            <table class="data-table">
+              <thead><tr><th>Policy Rule</th><th>Requirement</th><th>Submitted</th><th>Status</th></tr></thead>
+              <tbody>${eligibilityRows}</tbody>
+            </table>
+          </section>`
+        : ""
+    }
 
     ${
       result.aiSummary

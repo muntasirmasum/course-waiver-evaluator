@@ -10,6 +10,12 @@ export const DEFAULT_EPI501_COURSE: ReferenceCourse = {
     "Aschengrau & Seage, Essentials of Epidemiology in Public Health, 4th ed.",
   rubricVersion: "1.0 (Example)",
   rubricApprovedBy: "EPI 501 Example Rubric",
+  eligibilityPolicy: {
+    minGrade: "B",
+    maxAgeYears: 5,
+    minCredits: 3,
+    requiredLevel: "graduate",
+  },
   isBuiltIn: true,
   updatedAt: "2026-01-01T00:00:00.000Z",
   topics: [

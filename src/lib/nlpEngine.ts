@@ -1,10 +1,17 @@
 import type {
   AssessmentItem,
   ComparisonResult,
+  CourseEligibilityPolicy,
+  CourseLevel,
   CoverageStatus,
+  EligibilityCheckItem,
+  EligibilityEvaluation,
+  LetterGrade,
+  MinimumGradeOption,
   ObjectiveCoverageRow,
   Recommendation,
   ReferenceCourse,
+  StudentInfo,
   StudentSyllabusFile,
   TopicCoverageRow,
   TopicItem,
@@ -12,7 +19,283 @@ import type {
   WeeklyScheduleItem,
 } from "../types";
 
-export const SCORING_ENGINE_VERSION = "Deterministic NLP v1.2";
+export const SCORING_ENGINE_VERSION = "Deterministic NLP v1.3";
+
+// --- Deterministic Eligibility Policy (Grade, Recency, Credits, Level) ------
+
+export const LETTER_GRADE_OPTIONS: Array<{
+  value: LetterGrade;
+  label: string;
+  points: number | null;
+}> = [
+  { value: "A", label: "A (4.0)", points: 4.0 },
+  { value: "A-", label: "A- (3.7)", points: 3.7 },
+  { value: "B+", label: "B+ (3.3)", points: 3.3 },
+  { value: "B", label: "B (3.0)", points: 3.0 },
+  { value: "B-", label: "B- (2.7)", points: 2.7 },
+  { value: "C+", label: "C+ (2.3)", points: 2.3 },
+  { value: "C", label: "C (2.0)", points: 2.0 },
+  { value: "C-", label: "C- (1.7)", points: 1.7 },
+  { value: "D+", label: "D+ (1.3)", points: 1.3 },
+  { value: "D", label: "D (1.0)", points: 1.0 },
+  { value: "F", label: "F (0.0)", points: 0.0 },
+  { value: "P", label: "P (Pass)", points: null },
+  { value: "S", label: "S (Satisfactory)", points: null },
+];
+
+export const MIN_GRADE_OPTIONS: Array<{
+  value: MinimumGradeOption;
+  label: string;
+}> = [
+  { value: "", label: "No minimum grade" },
+  { value: "A", label: "A (4.0)" },
+  { value: "A-", label: "A- (3.7)" },
+  { value: "B+", label: "B+ (3.3)" },
+  { value: "B", label: "B (3.0)" },
+  { value: "B-", label: "B- (2.7)" },
+  { value: "C+", label: "C+ (2.3)" },
+  { value: "C", label: "C (2.0)" },
+];
+
+const GRADE_POINTS_MAP: Record<string, number> = {
+  A: 4.0,
+  "A-": 3.7,
+  "B+": 3.3,
+  B: 3.0,
+  "B-": 2.7,
+  "C+": 2.3,
+  C: 2.0,
+  "C-": 1.7,
+  "D+": 1.3,
+  D: 1.0,
+  F: 0.0,
+};
+
+export function gradeToPoints(grade?: string | null): number | null {
+  if (!grade) return null;
+  const key = grade.trim().toUpperCase();
+  return key in GRADE_POINTS_MAP ? GRADE_POINTS_MAP[key] : null;
+}
+
+export function formatEligibilityPolicySummary(
+  policy?: CourseEligibilityPolicy
+): string[] {
+  if (!policy) return [];
+  const items: string[] = [];
+  if (policy.minGrade) items.push(`≥ ${policy.minGrade}`);
+  if (policy.maxAgeYears && policy.maxAgeYears > 0) {
+    items.push(`≤ ${policy.maxAgeYears} yrs`);
+  }
+  if (policy.minCredits && policy.minCredits > 0) {
+    items.push(`≥ ${policy.minCredits} cr`);
+  }
+  if (policy.requiredLevel === "graduate") {
+    items.push("Grad only");
+  }
+  return items;
+}
+
+/**
+ * Deterministically evaluates a student's prior course credentials against the
+ * reference course's eligibility policy (minimum grade, course recency,
+ * minimum credits, and graduate vs. undergraduate level).
+ *
+ * Unentered fields are marked "unverified" (never penalized as "fail"), so
+ * faculty and students can still inspect syllabus content overlap immediately
+ * while seeing a clear reminder of any transcript items still to verify.
+ */
+export function evaluateEligibilityPolicy(
+  policy?: CourseEligibilityPolicy,
+  studentInfo?: Partial<StudentInfo>,
+  evaluationYear = new Date().getFullYear()
+): EligibilityEvaluation {
+  const checks: EligibilityCheckItem[] = [];
+
+  if (policy?.minGrade) {
+    const reqPts = gradeToPoints(policy.minGrade);
+    const reqLabel =
+      reqPts !== null
+        ? `${policy.minGrade} (${reqPts.toFixed(1)})`
+        : policy.minGrade;
+    const rawGrade = studentInfo?.gradeEarned?.trim().toUpperCase() || "";
+
+    if (!rawGrade) {
+      checks.push({
+        rule: "grade",
+        label: "Minimum Grade",
+        requirement: `≥ ${reqLabel}`,
+        actual: "Not entered",
+        status: "unverified",
+        message: `Grade not entered — verify transcript shows at least ${reqLabel}.`,
+      });
+    } else if (rawGrade === "P" || rawGrade === "S") {
+      checks.push({
+        rule: "grade",
+        label: "Minimum Grade",
+        requirement: `≥ ${reqLabel}`,
+        actual: rawGrade === "P" ? "P (Pass)" : "S (Satisfactory)",
+        status: "unverified",
+        message: `${
+          rawGrade === "P" ? "Pass" : "Satisfactory"
+        } grade — verify prior institution's passing threshold meets ${reqLabel}.`,
+      });
+    } else {
+      const earnedPts = gradeToPoints(rawGrade);
+      if (earnedPts !== null && reqPts !== null) {
+        if (earnedPts >= reqPts) {
+          checks.push({
+            rule: "grade",
+            label: "Minimum Grade",
+            requirement: `≥ ${reqLabel}`,
+            actual: `${rawGrade} (${earnedPts.toFixed(1)})`,
+            status: "pass",
+            message: `Earned ${rawGrade} (${earnedPts.toFixed(
+              1
+            )}) meets the ${reqLabel} minimum.`,
+          });
+        } else {
+          checks.push({
+            rule: "grade",
+            label: "Minimum Grade",
+            requirement: `≥ ${reqLabel}`,
+            actual: `${rawGrade} (${earnedPts.toFixed(1)})`,
+            status: "fail",
+            message: `Earned ${rawGrade} (${earnedPts.toFixed(
+              1
+            )}) is below the required minimum ${reqLabel}.`,
+          });
+        }
+      }
+    }
+  }
+
+  if (policy?.maxAgeYears && policy.maxAgeYears > 0) {
+    const maxYrs = policy.maxAgeYears;
+    const yr =
+      typeof studentInfo?.yearTaken === "number" &&
+      Number.isFinite(studentInfo.yearTaken)
+        ? studentInfo.yearTaken
+        : null;
+
+    if (yr === null) {
+      checks.push({
+        rule: "recency",
+        label: "Course Recency",
+        requirement: `Within ${maxYrs} yrs`,
+        actual: "Not entered",
+        status: "unverified",
+        message: `Year taken not entered — verify course was completed within the last ${maxYrs} years.`,
+      });
+    } else {
+      const age = Math.max(0, evaluationYear - yr);
+      if (age <= maxYrs) {
+        checks.push({
+          rule: "recency",
+          label: "Course Recency",
+          requirement: `Within ${maxYrs} yrs`,
+          actual: `${yr} (${age === 0 ? "current year" : `${age} yr${age === 1 ? "" : "s"} ago`})`,
+          status: "pass",
+          message: `Completed in ${yr} — within the ${maxYrs}-year recency limit.`,
+        });
+      } else {
+        checks.push({
+          rule: "recency",
+          label: "Course Recency",
+          requirement: `Within ${maxYrs} yrs`,
+          actual: `${yr} (${age} yrs ago)`,
+          status: "fail",
+          message: `Completed in ${yr} (${age} years ago) — exceeds the ${maxYrs}-year recency policy.`,
+        });
+      }
+    }
+  }
+
+  if (policy?.minCredits && policy.minCredits > 0) {
+    const minCr = policy.minCredits;
+    const earnedCr =
+      typeof studentInfo?.creditsEarned === "number" &&
+      Number.isFinite(studentInfo.creditsEarned) &&
+      studentInfo.creditsEarned > 0
+        ? studentInfo.creditsEarned
+        : null;
+
+    if (earnedCr === null) {
+      checks.push({
+        rule: "credits",
+        label: "Minimum Credits",
+        requirement: `≥ ${minCr} credits`,
+        actual: "Not entered",
+        status: "unverified",
+        message: `Credit hours not entered — verify prior coursework equals at least ${minCr} credits.`,
+      });
+    } else if (earnedCr >= minCr) {
+      checks.push({
+        rule: "credits",
+        label: "Minimum Credits",
+        requirement: `≥ ${minCr} credits`,
+        actual: `${earnedCr} credits`,
+        status: "pass",
+        message: `${earnedCr} credits meets the ≥ ${minCr} credit requirement.`,
+      });
+    } else {
+      checks.push({
+        rule: "credits",
+        label: "Minimum Credits",
+        requirement: `≥ ${minCr} credits`,
+        actual: `${earnedCr} credits`,
+        status: "fail",
+        message: `${earnedCr} credit${
+          earnedCr === 1 ? "" : "s"
+        } is below the minimum ${minCr}-credit requirement.`,
+      });
+    }
+  }
+
+  if (policy?.requiredLevel === "graduate") {
+    const lvl = studentInfo?.courseLevel || "";
+    if (!lvl) {
+      checks.push({
+        rule: "level",
+        label: "Course Level",
+        requirement: "Graduate",
+        actual: "Not entered",
+        status: "unverified",
+        message:
+          "Course level not entered — verify prior course was taken at the graduate level.",
+      });
+    } else if (lvl === "graduate") {
+      checks.push({
+        rule: "level",
+        label: "Course Level",
+        requirement: "Graduate",
+        actual: "Graduate",
+        status: "pass",
+        message: "Graduate-level coursework meets the course level requirement.",
+      });
+    } else {
+      checks.push({
+        rule: "level",
+        label: "Course Level",
+        requirement: "Graduate",
+        actual: "Undergraduate",
+        status: "fail",
+        message:
+          "Undergraduate coursework does not meet the graduate-level requirement.",
+      });
+    }
+  }
+
+  const failedRules = checks.filter((c) => c.status === "fail");
+  const unverifiedRules = checks.filter((c) => c.status === "unverified");
+
+  return {
+    checks,
+    passed: failedRules.length === 0,
+    hasUnverified: unverifiedRules.length > 0,
+    failedRules,
+    unverifiedRules,
+  };
+}
 
 /**
  * Deterministic 64-bit hex fingerprint (pure JS, synchronous, identical across
@@ -53,6 +336,14 @@ export function computeRubricHash(ref: ReferenceCourse): string {
     objectives: ref.learningObjectives
       .map((o) => o.trim().toLowerCase())
       .filter(Boolean),
+    eligibilityPolicy: ref.eligibilityPolicy
+      ? {
+          minGrade: ref.eligibilityPolicy.minGrade || "",
+          maxAgeYears: ref.eligibilityPolicy.maxAgeYears || 0,
+          minCredits: ref.eligibilityPolicy.minCredits || 0,
+          requiredLevel: ref.eligibilityPolicy.requiredLevel || "any",
+        }
+      : null,
   });
   return `RUBRIC-${deterministicHashHex(canonical)}`;
 }
@@ -370,7 +661,13 @@ export function findEvidenceSnippets(
 export function extractStudentMetadata(
   rawText: string,
   fileName?: string | null
-): { courseName?: string; institution?: string } {
+): {
+  courseName?: string;
+  institution?: string;
+  creditsEarned?: number;
+  yearTaken?: number;
+  courseLevel?: CourseLevel;
+} {
   const lines = rawText
     .split(/\r?\n/)
     .map((l) => l.trim())
@@ -379,6 +676,9 @@ export function extractStudentMetadata(
 
   let institution: string | undefined;
   let courseName: string | undefined;
+  let creditsEarned: number | undefined;
+  let yearTaken: number | undefined;
+  let courseLevel: CourseLevel | undefined;
 
   const instRe =
     /\b(university|college|institute\s+of\s+[a-z]+|polytechnic|school\s+of\s+public\s+health|medical\s+school)\b/i;
@@ -434,7 +734,35 @@ export function extractStudentMetadata(
     }
   }
 
-  return { courseName, institution };
+  // Conservatively detect credits, term year, and explicit level from header excerpt
+  const headerSlice = rawText.slice(0, 1500);
+  const creditMatch = headerSlice.match(
+    /\b(\d(?:\.\d)?)\s*(?:semester\s*)?(?:credit\s*hours?|credits?|units?)\b/i
+  );
+  if (creditMatch) {
+    const parsed = parseFloat(creditMatch[1]);
+    if (Number.isFinite(parsed) && parsed > 0 && parsed <= 12) {
+      creditsEarned = parsed;
+    }
+  }
+
+  const termYearMatch = headerSlice.match(
+    /\b(?:fall|spring|summer|winter|semester|term|quarter)\s+(20[0-3]\d)\b/i
+  );
+  if (termYearMatch) {
+    const yr = parseInt(termYearMatch[1], 10);
+    if (yr >= 2000 && yr <= new Date().getFullYear() + 1) {
+      yearTaken = yr;
+    }
+  }
+
+  if (/\bundergraduate\b/i.test(headerSlice) && !/\bgraduate\s+(?:course|level|students|credit)\b/i.test(headerSlice)) {
+    courseLevel = "undergraduate";
+  } else if (/\b(?:graduate\s+(?:course|level|students|credit|program)|mph|phd|drph|m\.s\.|m\.p\.h\.)\b/i.test(headerSlice)) {
+    courseLevel = "graduate";
+  }
+
+  return { courseName, institution, creditsEarned, yearTaken, courseLevel };
 }
 
 function computeObjectiveCoverage(
@@ -784,7 +1112,9 @@ export function compareSyllabiLocal(
   studentText: string,
   reference: ReferenceCourse,
   threshold = 75,
-  studentFiles?: StudentSyllabusFile[]
+  studentFiles?: StudentSyllabusFile[],
+  studentInfo?: Partial<StudentInfo>,
+  evaluationYear?: number
 ): ComparisonResult {
   if (!studentText || !studentText.trim()) {
     throw new Error("Student syllabus text is empty.");
@@ -882,10 +1212,22 @@ export function compareSyllabiLocal(
     .filter((r) => r.required && r.status === "Missing")
     .map((r) => r.topic);
 
-  // Competency Gate: never auto-Approve if a Required competency is Missing
+  // Evaluate deterministic course eligibility policy (grade, recency, credits, level)
+  const eligibility = evaluateEligibilityPolicy(
+    reference.eligibilityPolicy,
+    studentInfo,
+    evaluationYear
+  );
+
+  // Gate 1: Competency Gate (never auto-Approve if a Required competency is Missing)
   let recommendation = scoreToRecommendation(overallScore, threshold);
   if (missingRequiredTopics.length > 0 && recommendation === "Approve") {
     recommendation = "Needs Review";
+  }
+  // Gate 2: Eligibility Policy Gate (any entered field violating policy -> Deny;
+  // unentered fields remain "unverified" and do not override content recommendation)
+  if (eligibility.failedRules.length > 0) {
+    recommendation = "Deny";
   }
 
   const strengths = topicSummary
@@ -915,6 +1257,7 @@ export function compareSyllabiLocal(
     strengths,
     gaps,
     missingRequiredTopics,
+    eligibility: eligibility.checks.length > 0 ? eligibility : undefined,
     studentFileCount: fileNames?.length ?? 1,
     studentFileNames: fileNames,
     engineVersion: SCORING_ENGINE_VERSION,

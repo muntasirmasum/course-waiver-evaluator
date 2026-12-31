@@ -13,9 +13,14 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import type { OllamaStatus, ReferenceCourse } from "../types";
+import type {
+  CourseEligibilityPolicy,
+  OllamaStatus,
+  ReferenceCourse,
+} from "../types";
 import {
   computeRubricHash,
+  formatEligibilityPolicySummary,
   parseSyllabusToReference,
   priorityLabel,
   weightToPriority,
@@ -24,6 +29,7 @@ import { extractReferenceCourseWithOllama, pickDefaultChatModel } from "../lib/o
 import { DEFAULT_EPI501_COURSE } from "../data/defaultCourses";
 import { SyllabusDropzone } from "./SyllabusDropzone";
 import { TopicWeightingEditor } from "./TopicWeightingModal";
+import { EligibilityPolicyEditor } from "./EligibilityPolicyEditor";
 
 interface CourseLibraryViewProps {
   courses: ReferenceCourse[];
@@ -32,6 +38,7 @@ interface CourseLibraryViewProps {
   ollamaHost: string;
   preferredChatModel: string;
   defaultInstitution: string;
+  defaultEligibilityPolicy: CourseEligibilityPolicy;
 }
 
 export const CourseLibraryView: React.FC<CourseLibraryViewProps> = ({
@@ -41,6 +48,7 @@ export const CourseLibraryView: React.FC<CourseLibraryViewProps> = ({
   ollamaHost,
   preferredChatModel,
   defaultInstitution,
+  defaultEligibilityPolicy,
 }) => {
   const [selectedId, setSelectedId] = useState<string>(courses[0]?.id ?? "");
   const [editing, setEditing] = useState<ReferenceCourse | null>(null);
@@ -64,6 +72,7 @@ export const CourseLibraryView: React.FC<CourseLibraryViewProps> = ({
       institution: defaultInstitution || "",
       credits: 3,
       textbook: "",
+      eligibilityPolicy: { ...defaultEligibilityPolicy },
       topics: [{ topic: "", category: "Core", weight: 1.0, keywords: [] }],
       learningObjectives: [""],
       weeklySchedule: [],
@@ -98,6 +107,10 @@ export const CourseLibraryView: React.FC<CourseLibraryViewProps> = ({
       setEditing((prev) => ({
         ...parsed,
         id: prev?.id ?? `course-${Date.now()}`,
+        eligibilityPolicy: prev?.eligibilityPolicy ?? {
+          ...defaultEligibilityPolicy,
+          minCredits: parsed.credits || defaultEligibilityPolicy.minCredits,
+        },
         isBuiltIn: false,
         isAdHoc: false,
       }));
@@ -437,6 +450,14 @@ export const CourseLibraryView: React.FC<CourseLibraryViewProps> = ({
             </div>
           </div>
 
+          {/* Course Waiver Eligibility Policy */}
+          <EligibilityPolicyEditor
+            policy={editing.eligibilityPolicy}
+            onChange={(nextPolicy) =>
+              setEditing({ ...editing, eligibilityPolicy: nextPolicy })
+            }
+          />
+
           {/* Guided Topic Weighting & Required Competency Editor */}
           <TopicWeightingEditor
             topics={editing.topics}
@@ -548,6 +569,15 @@ export const CourseLibraryView: React.FC<CourseLibraryViewProps> = ({
                       {selected.rubricApprovedBy && (
                         <span className="text-slate-500 dark:text-slate-400">
                           Maintained by: {selected.rubricApprovedBy}
+                        </span>
+                      )}
+                      {formatEligibilityPolicySummary(selected.eligibilityPolicy).length > 0 && (
+                        <span className="inline-flex items-center gap-1 rounded bg-emerald-50 px-2 py-0.5 font-medium text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
+                          <ShieldCheck className="h-3 w-3" />
+                          Policy:{" "}
+                          {formatEligibilityPolicySummary(
+                            selected.eligibilityPolicy
+                          ).join(" • ")}
                         </span>
                       )}
                     </div>

@@ -245,6 +245,9 @@ export const ComparisonResultsView: React.FC<ComparisonResultsViewProps> = ({
 
   const missingRequired = result.missingRequiredTopics ?? [];
   const totalRequiredCount = result.topicSummary.filter((r) => r.required).length;
+  const eligibility = result.eligibility;
+  const failedEligibility = eligibility?.failedRules ?? [];
+  const unverifiedEligibility = eligibility?.unverifiedRules ?? [];
 
   const recStyles = {
     Approve: {
@@ -274,10 +277,22 @@ export const ComparisonResultsView: React.FC<ComparisonResultsViewProps> = ({
         "border-rose-200 bg-gradient-to-br from-rose-50/90 to-white dark:border-rose-800/70 dark:from-rose-950/40 dark:to-slate-900",
       badge: "bg-rose-600 text-white",
       icon: XCircle,
-      headline: isStudentMode
-        ? "Low Overlap — Unlikely to Qualify for a Waiver Alone"
-        : "Insufficient Overlap — Waiver Not Recommended",
-      label: isStudentMode ? "Low Match" : "Deny",
+      headline:
+        failedEligibility.length > 0
+          ? isStudentMode
+            ? "Does Not Meet Course Waiver Eligibility Policy"
+            : "Eligibility Policy Not Met — Waiver Not Recommended"
+          : isStudentMode
+          ? "Low Overlap — Unlikely to Qualify for a Waiver Alone"
+          : "Insufficient Overlap — Waiver Not Recommended",
+      label:
+        failedEligibility.length > 0
+          ? isStudentMode
+            ? "Ineligible"
+            : "Deny (Policy)"
+          : isStudentMode
+          ? "Low Match"
+          : "Deny",
     },
   }[result.recommendation];
 
@@ -397,6 +412,50 @@ export const ComparisonResultsView: React.FC<ComparisonResultsViewProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Course Eligibility Policy Gate Alert (Grade, Recency, Credits, Level) */}
+      {failedEligibility.length > 0 && (
+        <div className="flex items-start gap-2.5 rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-3 text-xs text-rose-900 dark:border-rose-800 dark:bg-rose-950/50 dark:text-rose-200">
+          <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" />
+          <div className="space-y-1">
+            <div className="font-semibold">
+              Course Eligibility Policy Not Met ({failedEligibility.length}{" "}
+              requirement{failedEligibility.length === 1 ? "" : "s"} failed)
+            </div>
+            <ul className="list-disc space-y-0.5 pl-4 text-[11.5px]">
+              {failedEligibility.map((f) => (
+                <li key={f.rule}>
+                  <strong>{f.label}:</strong> {f.message}
+                </li>
+              ))}
+            </ul>
+            <p className="text-[11px] opacity-85">
+              Syllabus content overlap ({result.overallScore}%) is still shown
+              below for transparency, but the recommendation is set to{" "}
+              <strong>Deny</strong> unless a departmental policy exception is granted.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* Unverified Eligibility Reminder (Content-only score when grade/year/credits/level not entered yet) */}
+      {failedEligibility.length === 0 && unverifiedEligibility.length > 0 && (
+        <div className="flex items-start gap-2.5 rounded-xl border border-amber-200/90 bg-amber-50/70 px-3.5 py-2.5 text-xs text-amber-900 dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-200">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+          <div>
+            <span className="font-semibold">
+              Syllabus Content Scored Only — Transcript Check Pending:
+            </span>{" "}
+            {unverifiedEligibility
+              .map((u) => `${u.label} (${u.requirement})`)
+              .join(", ")}{" "}
+            not entered yet.{" "}
+            {isStudentMode
+              ? "Enter your grade, year taken, credits, and course level on the left to verify full eligibility."
+              : "Verify on the student's transcript (or enter on the left) before final approval."}
+          </div>
+        </div>
+      )}
 
       {/* Required Competency Gate Alert (prevents percentage hiding critical CEPH/concentration gaps) */}
       {missingRequired.length > 0 && (
@@ -556,6 +615,55 @@ export const ComparisonResultsView: React.FC<ComparisonResultsViewProps> = ({
                   title={`${counts.Missing} Missing`}
                 />
               )}
+            </div>
+          </div>
+        )}
+
+        {/* Course Eligibility Policy Checklist Strip */}
+        {eligibility && eligibility.checks.length > 0 && (
+          <div className="mt-3 border-t border-slate-200/70 pt-3 dark:border-slate-800/80">
+            <div className="mb-1.5 flex items-center justify-between text-[11px]">
+              <span className="font-semibold text-slate-600 dark:text-slate-300">
+                Course Eligibility Policy Check
+              </span>
+              <span className="text-[10.5px] text-slate-500 dark:text-slate-400">
+                {failedEligibility.length > 0
+                  ? `${failedEligibility.length} failed`
+                  : unverifiedEligibility.length > 0
+                  ? `${eligibility.checks.length - unverifiedEligibility.length}/${eligibility.checks.length} verified`
+                  : "All requirements met"}
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+              {eligibility.checks.map((c) => {
+                const style =
+                  c.status === "pass"
+                    ? "border-emerald-200 bg-emerald-50/70 text-emerald-900 dark:border-emerald-800/70 dark:bg-emerald-950/40 dark:text-emerald-200"
+                    : c.status === "fail"
+                    ? "border-rose-300 bg-rose-50 text-rose-900 dark:border-rose-800 dark:bg-rose-950/50 dark:text-rose-200"
+                    : "border-slate-200 bg-white/80 text-slate-700 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-300";
+                return (
+                  <div
+                    key={c.rule}
+                    title={c.message}
+                    className={`rounded-lg border px-2.5 py-1.5 text-[11px] ${style}`}
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="font-semibold">{c.label}</span>
+                      {c.status === "pass" ? (
+                        <CheckCircle2 className="h-3 w-3 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                      ) : c.status === "fail" ? (
+                        <XCircle className="h-3 w-3 shrink-0 text-rose-600 dark:text-rose-400" />
+                      ) : (
+                        <AlertCircle className="h-3 w-3 shrink-0 text-amber-500" />
+                      )}
+                    </div>
+                    <div className="mt-0.5 truncate text-[10.5px] opacity-85">
+                      {c.actual} &bull; Req: {c.requirement}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </div>
         )}
